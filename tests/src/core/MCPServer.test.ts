@@ -3710,7 +3710,7 @@ describe('MCPServer — request event', () => {
 		expect(events.request.calls).toEqual([['tools/list', 3, 'modern']])
 	})
 
-	it('EMIT SAFETY: a throwing request listener cannot corrupt the dispatch, and routes to the error handler', async () => {
+	it('isolates a throwing request listener and routes the failure to the error handler [emit safety]', async () => {
 		const errors = createRecorder<readonly [error: unknown, event: string]>()
 		const mcp = createTestServer(errors.handler)
 		mcp.emitter.on('request', () => {
@@ -3725,7 +3725,7 @@ describe('MCPServer — request event', () => {
 		expect(errors.calls).toEqual([[expect.any(Error), 'request']])
 	})
 
-	it('EMIT SAFETY: a throwing error handler neither escapes nor recurses', async () => {
+	it('swallows a throwing error handler without escaping or recursing [emit safety]', async () => {
 		const errors = createRecorder<readonly [error: unknown, event: string]>()
 		const mcp = createTestServer((error, event) => {
 			errors.handler(error, event)
@@ -5347,7 +5347,7 @@ describe('MCPServer — W03-A: the stable Tasks extension', () => {
 
 	// The per-request control: the exact shape a session-oriented implementation would
 	// wrongly accept — the capability declared during `initialize` and absent from the call.
-	it('does not reuse a capability declared at connect time for a later request', async () => {
+	it('ignores a capability declared at connect time for a later request', async () => {
 		const tasks = new TestTaskManager()
 		const mcp = createTaskFixtureServer({ tasks, deferral: () => 'operation-1' })
 
@@ -6975,7 +6975,7 @@ describe('MCP resources/read', () => {
 		])
 	})
 
-	it('may answer input_required without changing its result discriminator', async () => {
+	it('answers input_required without changing its result discriminator', async () => {
 		const mcp = createMCPServer({
 			identity: { name: 'resources', version: '1.0.0' },
 			tools: createToolManager(),
@@ -7288,7 +7288,7 @@ describe('MCP prompts/get', () => {
 		expect(prompts.options[0]?.caller).toBe(caller)
 	})
 
-	it('may answer input_required without adding prompt cache fields', async () => {
+	it('answers input_required without adding prompt cache fields', async () => {
 		const mcp = createMCPServer({
 			identity: { name: 'prompts', version: '1.0.0' },
 			tools: createToolManager(),

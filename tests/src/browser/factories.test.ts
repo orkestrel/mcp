@@ -108,7 +108,7 @@ describe('createBrowserWebSocketClientTransport — the browser client against t
 		).returns.toEqualTypeOf<MCPMessageTransportInterface>()
 	})
 
-	it('connect → tools/list → tools/call(add): a value round-trips over real WebSocket frames', async () => {
+	it('round-trips connect, tools/list, and tools/call(add) over real WebSocket frames', async () => {
 		const client = createMCPClient({
 			transport: createBrowserWebSocketClientTransport({
 				url: `${serverURL}/mcp`,
@@ -129,7 +129,7 @@ describe('createBrowserWebSocketClientTransport — the browser client against t
 		expect(client.connected).toBe(false)
 	})
 
-	it('a remote erroring tool throws locally (isError → throw)', async () => {
+	it('throws locally when a remote tool returns an error (isError -> throw)', async () => {
 		const client = createMCPClient({
 			transport: createBrowserWebSocketClientTransport({
 				url: `${serverURL}/mcp`,
@@ -161,7 +161,7 @@ describe('createBrowserWebSocketClientTransport — the browser client against t
 		await transport.close()
 	})
 
-	it('a server-initiated close fires the transport close event exactly once', async () => {
+	it('fires the transport close event once on a server-initiated close', async () => {
 		const transport = createBrowserWebSocketClientTransport({
 			url: `${serverURL}/close`,
 			protocols: [],
@@ -180,7 +180,7 @@ describe('createBrowserWebSocketClientTransport — the browser client against t
 		expect(closeCount.value).toBe(1)
 	})
 
-	it('a malformed inbound frame surfaces on error and does not throw', async () => {
+	it('surfaces a malformed inbound frame on error without throwing', async () => {
 		const transport = createBrowserWebSocketClientTransport({
 			url: `${serverURL}/malformed`,
 			protocols: [],
@@ -213,7 +213,8 @@ describe('createBrowserWebSocketClientTransport — the browser client against t
 		await client.disconnect()
 	})
 
-	it('A3: send() after close() rejects the message — no delivery, no resolve, and no queue', async () => {
+	// A3: pin post-close semantics.
+	it('rejects a send after close with no delivery, no resolve, and no queue', async () => {
 		// Pin the post-close semantics: a message sent after close() rejects, is never delivered,
 		// and is not HELD for a later connection. The reconnect is what separates the last two. A
 		// `send` that pushed the text onto the pre-open queue and only then threw looks identical
@@ -307,7 +308,7 @@ describe('createHTTPClientTransport — one protocol-version projection, shared 
 	// Over a REAL cross-origin round trip to a REAL Node peer, rather than through an
 	// injected `fetch`: the peer reports the header it actually received. Every divergent
 	// row arrived here carrying NO `mcp-protocol-version` at all before this repair.
-	it('a real peer receives the projected header for every context in the table', async () => {
+	it('delivers the projected header to a real peer for every context in the table', async () => {
 		const received: unknown[] = []
 		const transport = createHTTPClientTransport({ url: `${serverURL}/headers` })
 		transport.emitter.on('message', (message) => {
@@ -327,7 +328,7 @@ describe('createHTTPClientTransport — one protocol-version projection, shared 
 // ── HTTP: the browser client against the Node-face streamable-HTTP session server ─
 
 describe('createHTTPClientTransport — the browser client against the Node-face streamable-HTTP session server', () => {
-	it('connect → tools/list → tools/call(add): a value round-trips over fetch + SSE', async () => {
+	it('round-trips connect, tools/list, and tools/call(add) over fetch + SSE', async () => {
 		const client = createMCPClient({
 			transport: createHTTPClientTransport({ url: `${serverURL}/mcp` }),
 		})
@@ -511,7 +512,7 @@ describe('createHTTPClientTransport — the browser client against the Node-face
 })
 
 describe('createMessagePortTransport — a symmetric MCPTransportInterface over a real MessageChannel', () => {
-	it('connect → tools/list → tools/call(add): a value round-trips over port1/port2', async () => {
+	it('round-trips connect, tools/list, and tools/call(add) over port1/port2', async () => {
 		const { port1, port2 } = new MessageChannel()
 		const server = createCalculatorServer()
 		bindServer(server, createMessagePortTransport({ port: port1 }))
@@ -532,7 +533,7 @@ describe('createMessagePortTransport — a symmetric MCPTransportInterface over 
 		await client.disconnect()
 	})
 
-	it('a remote erroring tool throws locally (isError → throw)', async () => {
+	it('throws locally when a remote tool returns an error (isError -> throw)', async () => {
 		const { port1, port2 } = new MessageChannel()
 		const server = createCalculatorServer()
 		bindServer(server, createMessagePortTransport({ port: port1 }))
@@ -561,7 +562,7 @@ describe('createMessagePortTransport — a symmetric MCPTransportInterface over 
 // test it exactly where it has never been wrong.
 
 describe('duplex — driven per carrier, and observed at the peer', () => {
-	it('the WebSocket carrier declares duplex and really carries the frame', async () => {
+	it('declares duplex and really carries the frame on the WebSocket carrier', async () => {
 		const transport = createBrowserWebSocketClientTransport({
 			url: `${serverURL}/record`,
 			protocols: MCP_WEBSOCKET_SUBPROTOCOL,
@@ -577,7 +578,7 @@ describe('duplex — driven per carrier, and observed at the peer', () => {
 		await client.disconnect()
 	})
 
-	it('the Streamable-HTTP carrier declares no such channel and sends nothing', async () => {
+	it('declares no duplex channel and sends nothing on the Streamable-HTTP carrier', async () => {
 		const transport = createHTTPClientTransport({ url: `${serverURL}/mcp` })
 		const client = createMCPClient({ transport })
 		await client.connect()
@@ -591,7 +592,7 @@ describe('duplex — driven per carrier, and observed at the peer', () => {
 		expect(readMethods(frames)).toEqual(['tools/call'])
 	})
 
-	it('createDuplexClientTransport over a real MessageChannel carries the frame', async () => {
+	it('carries the frame through createDuplexClientTransport over a real MessageChannel', async () => {
 		const { port1, port2 } = new MessageChannel()
 		bindServer(createCalculatorServer(), createMessagePortTransport({ port: port1 }))
 		const carrier = createMessagePortTransport({ port: port2 })
@@ -609,7 +610,7 @@ describe('duplex — driven per carrier, and observed at the peer', () => {
 		await client.disconnect()
 	})
 
-	it('createDuplexClientTransport over a real scope pair carries the frame', async () => {
+	it('carries the frame through createDuplexClientTransport over a real scope pair', async () => {
 		const carrier = createScopeCarrier()
 		bindServer(createCalculatorServer(), carrier.server)
 		const transport = createDuplexClientTransport(carrier.client)
@@ -631,7 +632,7 @@ describe('duplex — driven per carrier, and observed at the peer', () => {
 	// carrier whose declaration is a lie — and the driven proof the cases above pass
 	// must come back FALSE for it. An instrument that reported "carried" here could not tell
 	// a duplex carrier from a declaration.
-	it('CONTROL: a lying one-way carrier declares duplex and the driven proof fails for it', async () => {
+	it('declares duplex on a lying one-way carrier while the driven proof fails [control]', async () => {
 		const { port1, port2 } = new MessageChannel()
 		bindServer(createCalculatorServer(), createMessagePortTransport({ port: port1 }))
 		const carrier = createMessagePortTransport({ port: port2 })
@@ -706,7 +707,7 @@ describe('createScopeServer — the default scope is the current one', () => {
 })
 
 describe('createScopeServer — dedicated-worker-shaped scope (implicit, portless channel)', () => {
-	it('a portless string-data message round-trips through the implicit scope channel', async () => {
+	it('round-trips a portless string-data message through the implicit scope channel', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 
@@ -721,7 +722,7 @@ describe('createScopeServer — dedicated-worker-shaped scope (implicit, portles
 		worker.stop()
 	})
 
-	it('an event with a port on a dedicated-worker-shaped double STILL spawns a per-port binding (cross-case)', async () => {
+	it('spawns a per-port binding when an event carries a port on a dedicated-worker-shaped double', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 		const { port1, port2 } = new MessageChannel()
@@ -741,7 +742,7 @@ describe('createScopeServer — dedicated-worker-shaped scope (implicit, portles
 })
 
 describe('createScopeServer — Service-Worker-shaped scope (per-client MessagePort, no implicit postMessage)', () => {
-	it('a message event carrying a port spawns a per-port binding; the client round-trips over it', async () => {
+	it('spawns a per-port binding when a message event carries a port and round-trips over it', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 		const { port1, port2 } = new MessageChannel()
@@ -767,7 +768,7 @@ describe('createScopeServer — Service-Worker-shaped scope (per-client MessageP
 		worker.stop()
 	})
 
-	it('two connecting clients (two channels) get ISOLATED sessions — a call on one never replies on the other', async () => {
+	it('isolates sessions across two connecting clients so neither receives the other reply', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 		const channelA = new MessageChannel()
@@ -792,7 +793,7 @@ describe('createScopeServer — Service-Worker-shaped scope (per-client MessageP
 })
 
 describe('createScopeServer — stop', () => {
-	it('after stop, a new request on an already-accepted port gets NO reply', async () => {
+	it('sends no reply to a new request on an already-accepted port after stop', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 		const { port1, port2 } = new MessageChannel()
@@ -811,7 +812,7 @@ describe('createScopeServer — stop', () => {
 		expect(replies).toHaveLength(1)
 	})
 
-	it('after stop, the scope listener is removed — a new port-carrying event binds nothing', async () => {
+	it('removes the scope listener after stop so a new port-carrying event binds nothing', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 		expect(double.listenerCount).toBe(1)
@@ -831,7 +832,7 @@ describe('createScopeServer — stop', () => {
 		expect(replies).toEqual([])
 	})
 
-	it('a second worker.stop() is a no-op', async () => {
+	it('treats a second worker.stop() as a no-op', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 
@@ -842,7 +843,7 @@ describe('createScopeServer — stop', () => {
 })
 
 describe('createScopeServer — accept option', () => {
-	it('accept returning false drops the event: no binding, no reply', async () => {
+	it('drops the event with no binding or reply when accept returns false', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer(
 			{ tools: createCalculatorTools(), accept: () => false },
@@ -861,7 +862,7 @@ describe('createScopeServer — accept option', () => {
 		worker.stop()
 	})
 
-	it('accept filtering by event.data token: only a matching token gets bound', async () => {
+	it('binds only events matching the accept filter by event.data token', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer(
 			{ tools: createCalculatorTools(), accept: (event) => event.data === 'allow' },
@@ -895,7 +896,7 @@ describe('createScopeServer — accept option', () => {
 })
 
 describe('createScopeServer — stop mid-flight', () => {
-	it('stop while a request is in flight: no unhandled rejection; no reply after stop', async () => {
+	it('avoids unhandled rejections and sends no reply after stop while a request is in flight', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 		const { port1, port2 } = new MessageChannel()
@@ -917,7 +918,7 @@ describe('createScopeServer — stop mid-flight', () => {
 })
 
 describe('createScopeServer — double-port-delivery dedup', () => {
-	it('the same port delivered twice is deduped: only one binding, only one reply per request', async () => {
+	it('deduplicates the same port delivered twice to one binding and one reply per request', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 		const { port1, port2 } = new MessageChannel()
@@ -937,7 +938,7 @@ describe('createScopeServer — double-port-delivery dedup', () => {
 })
 
 describe('createScopeServer — hostile inbound', () => {
-	it('malformed JSON string on a bound port produces no unhandled throw (a -32700 reply)', async () => {
+	it('replies with -32700 without an unhandled throw for malformed JSON on a bound port', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 		const { port1, port2 } = new MessageChannel()
@@ -958,7 +959,7 @@ describe('createScopeServer — hostile inbound', () => {
 		worker.stop()
 	})
 
-	it('an oversized string on a bound port is handled without crashing', async () => {
+	it('accepts an oversized string on a bound port without crashing', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 		const { port1, port2 } = new MessageChannel()
@@ -985,7 +986,7 @@ describe('createScopeServer — hostile inbound', () => {
 		worker.stop()
 	})
 
-	it('an object payload on a portless event is ignored — no reply, no crash', async () => {
+	it('ignores an object payload on a portless event with no reply or crash', async () => {
 		const double = createScopeDouble()
 		const worker = createScopeServer({ tools: createCalculatorTools() }, double.scope)
 

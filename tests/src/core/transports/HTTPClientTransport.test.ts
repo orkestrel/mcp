@@ -26,7 +26,7 @@ import { waitForDelay } from '@orkestrel/test'
 // It reimplements nothing this package owns; the transport under test is the real one.
 
 describe('HTTPClientTransport — close releases the request it has in flight', () => {
-	it('close() cancels the response body a send is still reading', async () => {
+	it('cancels the response body a send is still reading on close', async () => {
 		const peer = createEndlessFetch()
 		const transport = new HTTPClientTransport({
 			url: 'http://127.0.0.1:1/mcp',

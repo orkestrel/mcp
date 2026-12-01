@@ -1488,7 +1488,7 @@ describe('isModernRequest', () => {
 		).toBe(true)
 	})
 
-	it('does not mistake unrelated legacy metadata for the modern discriminator', () => {
+	it('ignores unrelated legacy metadata when checking the modern discriminator', () => {
 		expect(
 			isModernRequest({
 				jsonrpc: '2.0',

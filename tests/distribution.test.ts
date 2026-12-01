@@ -919,24 +919,6 @@ function buildStage(): Stage {
 
 const SCRATCH = mkdtempSync(join(tmpdir(), 'distribution-'))
 const CACHE = join(SCRATCH, 'cache')
-mkdirSync(CACHE, { recursive: true })
-// The scratch tree holds the npm cache, the packed archive, and the installed
-// consumer, so its removal is registered before the first thing that can throw.
-//
-// The composition stage runs out of that same tree, so this one hook closes the stage first and
-// removes the tree after. The order is what the close buys: the child and the browser are gone
-// before the tree they hold files under is removed. The `finally` is what the removal buys: the
-// browser is launched before the guard that can throw, and the child exists before the origin
-// read, so a stage that rejected on its way up already opened both, and the `catch` around the
-// stage is what closes them. The tree's removal runs whether the stage resolved, rejected, or
-// was torn down by that `catch`.
-afterAll(async () => {
-	try {
-		await closeReceipts()
-	} finally {
-		rmSync(SCRATCH, { force: true, recursive: true })
-	}
-})
 
 // Installing the packed archive resolves its own runtime dependencies, so an
 // unreachable registry leaves nothing to measure. Under release that is the gate
@@ -946,6 +928,7 @@ afterAll(async () => {
 // so every throw here removes the scratch tree on its way out.
 function openStage(): Stage | undefined {
 	try {
+		mkdirSync(CACHE, { recursive: true })
 		if (runNpm(PING, ROOT).status !== 0) {
 			if (!RELEASE) return undefined
 			throw new Error(
@@ -962,74 +945,6 @@ function openStage(): Stage | undefined {
 const STAGE = openStage()
 const STAGED = STAGE !== undefined
 
-describe('distribution classifiers', () => {
-	it('classifies synthetic export mappings without a registry stage', () => {
-		const root = join(SCRATCH, 'classifiers')
-		writeFile(
-			join(root, 'package.json'),
-			JSON.stringify({
-				type: 'commonjs',
-				exports: {
-					condition: { browser: './b.js', default: './n.js' },
-					convention: { default: './dist/src/browser/index.js' },
-					universal: { default: './shared.js' },
-					'import-shared': {
-						browser: './shared.mjs',
-						import: './shared.mjs',
-						default: './node.js',
-					},
-					'require-shared': {
-						browser: './shared.cjs',
-						require: './shared.cjs',
-						default: './node.js',
-					},
-					node: { node: './node.js', default: './node.js' },
-					silent: { 'module-sync': './x.cjs', import: './x.mjs' },
-					module: { require: './x.mjs' },
-					'nested-module': { require: './module/x.js' },
-					'nested-commonjs': { require: './commonjs/x.js' },
-					esm: { import: './x.mjs' },
-				},
-			}),
-		)
-		writeFile(join(root, 'module/package.json'), '{ "type": "module" }\n')
-		writeFile(join(root, 'commonjs/package.json'), '{ "type": "commonjs" }\n')
-		const manifest = readJson(join(root, 'package.json'))
-		if (!isRecord(manifest) || !isRecord(manifest.exports)) {
-			throw new Error('The classifier fixture declares no exports map')
-		}
-		const mappings = manifest.exports
-		expect({
-			condition: resolvesBrowser(mappings.condition),
-			convention: resolvesBrowser(mappings.convention),
-			universal: resolvesBrowser(mappings.universal),
-			import: resolvesBrowser(mappings['import-shared']),
-			require: resolvesBrowser(mappings['require-shared']),
-			node: resolvesBrowser(mappings.node),
-		}).toStrictEqual({
-			condition: true,
-			convention: true,
-			universal: false,
-			import: false,
-			require: false,
-			node: false,
-		})
-		expect({
-			silent: resolvesCommonJS(mappings.silent, root),
-			module: resolvesCommonJS(mappings.module, root),
-			nestedModule: resolvesCommonJS(mappings['nested-module'], root),
-			nestedCommonJS: resolvesCommonJS(mappings['nested-commonjs'], root),
-			esm: resolvesCommonJS(mappings.esm, root),
-		}).toStrictEqual({
-			silent: true,
-			module: false,
-			nestedModule: false,
-			nestedCommonJS: true,
-			esm: false,
-		})
-	})
-})
-
 // The staged consumer, or a skip naming what the run could not reach. `it.skipIf`
 // carries no reason, so the gate sits here where the test context can state one.
 function requireStage(context: TestContext): Stage {
@@ -1037,176 +952,6 @@ function requireStage(context: TestContext): Stage {
 		return context.skip('`npm ping` did not answer, so nothing was packed or installed')
 	}
 	return STAGE
-}
-
-describe('installed package consumer', () => {
-	it('recognizes branded errors across distinct installed module copies', (context) => {
-		const stage = requireStage(context)
-		const copy = join(stage.consumer, 'error-copy')
-		cpSync(stage.installed, copy, { recursive: true })
-		const driver = join(stage.consumer, 'error-copies.mjs')
-		writeFile(driver, ERROR_COPY_DRIVER)
-		const result = runNode([driver, stage.installed, copy], stage.consumer)
-		expect(readOutput(result)).toBe('')
-		expect(result.status).toBe(0)
-	})
-
-	it('packs one archive and installs it in isolation [requires the registry]', (context) => {
-		const stage = requireStage(context)
-		expect(stage.archives).toHaveLength(1)
-		expect(existsSync(join(stage.installed, 'package.json'))).toBe(true)
-		expect(stage.entries.length).toBeGreaterThan(0)
-	})
-
-	it('ships every relative target its exports map names [requires the registry]', (context) => {
-		const stage = requireStage(context)
-		const relative = stage.targets.filter((target) => target.startsWith('./'))
-		expect(relative).not.toStrictEqual([])
-		expect(relative.filter((target) => !existsSync(join(stage.installed, target)))).toStrictEqual(
-			[],
-		)
-	})
-
-	// Every published subpath is driven, excluded by name, or reported here. A dropped
-	// one leaves no trace: no runtime test, no declaration comparison, and no place in
-	// the resolution compile, so the run reports success for a subpath it never
-	// measured.
-	it('declares types for every module it publishes [requires the registry]', (context) => {
-		const stage = requireStage(context)
-		const partitioned = [
-			...stage.entries.map((entry) => entry.subpath),
-			...stage.undeclared,
-			...stage.excluded,
-		]
-		expect(stage.undeclared).toStrictEqual([])
-		expect(partitioned.sort()).toStrictEqual([...stage.subpaths].sort())
-		// A driven subpath answers a runtime condition. One resolving a declaration and
-		// no Node or browser target compiles for a consumer and throws when that consumer
-		// loads it. Each later drive retires itself for that entry, so this assertion names
-		// the subpath rather than counting it as driven.
-		const unreachable = stage.entries.filter(
-			(entry) => !entry.module && !entry.required && !entry.browser,
-		)
-		expect(unreachable.map((entry) => entry.subpath)).toStrictEqual([])
-		const untypable = selectUntypable(stage.entries, stage.installed)
-		expect(untypable.map((entry) => entry.subpath)).toStrictEqual([])
-	})
-
-	it('refuses a subpath its exports map does not name [requires the registry]', (context) => {
-		const stage = requireStage(context)
-		const name = readManifestName(join(stage.installed, 'package.json'))
-		const driver = join(stage.consumer, ESM_DRIVER)
-		const result = runNode([driver, `${name}${ABSENT_SUBPATH}`], stage.consumer)
-		expect(result.status).not.toBe(0)
-		expect(readOutput(result)).toContain('ERR_PACKAGE_PATH_NOT_EXPORTED')
-	})
-
-	// The absent subpath is the firing control: a resolution that reports nothing
-	// for every published entry has not been shown to resolve anything at all. Each
-	// module format carries its own control, because a format that resolves nothing
-	// is silent for the same reason a resolution that resolves nothing is.
-	it('compiles a consumer under every module resolution [requires the registry]', (context) => {
-		const stage = requireStage(context)
-		const name = readManifestName(join(stage.installed, 'package.json'))
-		const reported: string[] = []
-		const silent: string[] = []
-		for (const driver of RESOLUTIONS) {
-			for (const [extension, format] of FORMATS) {
-				const written = selectEntries(stage.entries, driver.conditions[format])
-				if (written.length === 0) continue
-				const label = `${driver.label}.${extension}`
-				const probe = `probe.${label}`
-				const specifiers = written.map((entry) => entry.specifier)
-				writeConsumerProbe(stage, probe, specifiers)
-				const project = writeProject(stage, probe, driver, [`./${probe}`])
-				for (const message of checkProject(stage, project)) {
-					reported.push(`${label}: ${message}`)
-				}
-				const control = `control.${label}`
-				writeConsumerProbe(stage, control, [`${name}${ABSENT_SUBPATH}`])
-				const refused = writeProject(stage, control, driver, [`./${control}`])
-				if (checkProject(stage, refused).length === 0) silent.push(label)
-			}
-		}
-		expect(reported).toStrictEqual([])
-		expect(silent).toStrictEqual([])
-	})
-})
-
-for (const entry of STAGE?.entries ?? []) {
-	describe(`installed entry ${entry.subpath}`, () => {
-		it.runIf(entry.module)(
-			'publishes what it declares to a Node import, and no more',
-			(context) => {
-				const stage = requireStage(context)
-				// The exports-map walk resolved a declaration a typed importer reads, so an
-				// entry reaching this drive without one is reported for that rather than for
-				// what a consumer of a missing declaration goes on to say.
-				if (!entry.declaration.module) {
-					throw new Error(`${entry.subpath} publishes no import declaration`)
-				}
-				const published = driveRuntime(stage, entry.specifier, ESM_DRIVER)
-				const drivers = selectDrivers(entry, 'module')
-				expect(drivers).not.toStrictEqual([])
-				const reported = drivers.flatMap((driver) =>
-					checkSurface(stage, { entry, extension: 'ts', published, driver }),
-				)
-				expect(reported).toStrictEqual([])
-			},
-		)
-
-		it.runIf(entry.required)(
-			'publishes what it declares to a Node require, and no more',
-			(context) => {
-				const stage = requireStage(context)
-				if (!entry.declaration.commonjs) {
-					throw new Error(`${entry.subpath} publishes no require declaration`)
-				}
-				const published = driveRuntime(stage, entry.specifier, CJS_DRIVER)
-				// A subpath whose `require` resolves to a module that no typed CommonJS
-				// consumer can compile against carries no declared side to compare here, and
-				// whether it may publish one at all is the untypable set's question rather
-				// than this drive's. The preceding runtime drive ran either way.
-				const drivers = selectDrivers(entry, 'commonjs')
-				expect(drivers).not.toStrictEqual([])
-				const reported = drivers.flatMap((driver) =>
-					checkSurface(stage, { entry, extension: 'cts', published, driver }),
-				)
-				expect(reported).toStrictEqual([])
-			},
-		)
-
-		it.runIf(entry.browser)(
-			'publishes what it declares to a real browser, and no more [requires a browser]',
-			async (context) => {
-				const stage = requireStage(context)
-				if (!entry.declaration.browser) {
-					throw new Error(`${entry.subpath} publishes no browser declaration`)
-				}
-				const options = resolveBrowser(resolvePinnedBrowser(), process.platform, process.env)
-				const browser = await launchBrowser(options).catch((error: unknown) => {
-					const cause = `${describeBrowser(options)} was rejected: ${String(error)}`
-					if (RELEASE) throw new Error(`The release gate requires a browser, and ${cause}`)
-					return context.skip(`No browser launched. ${cause}`)
-				})
-				try {
-					const bundle = await bundleEntry(stage, entry)
-					const published = await readBrowserExports(browser, bundle)
-					// A browser consumer reads the installed declarations through a bundler, so
-					// that is the one driver this face answers under.
-					const reported = checkSurface(stage, {
-						entry,
-						extension: 'ts',
-						published,
-						driver: BROWSER_DRIVER,
-					})
-					expect(reported).toStrictEqual([])
-				} finally {
-					await browser.close()
-				}
-			},
-		)
-	})
 }
 
 // ── The packed artifacts composed in one real page ──────────────────────────
@@ -1580,262 +1325,520 @@ async function readRelayed(receipts: Receipts): Promise<unknown> {
 	return relayed
 }
 
-describe('installed artifacts composed in a page', () => {
-	it('evaluates every @orkestrel entry the installed agent imports [requires a browser]', async (context) => {
-		const receipts = await requireReceipts(context)
-		const reading = await readReceipt(receipts, 'closure()')
-		expect(receipts.closure.length).toBeGreaterThan(0)
-		// Every bare specifier the walk reached is served from the consumer's own `node_modules`
-		// through the import map, so nothing was bundled and nothing was left for a resolver this
-		// page does not have. A relative specifier is absent from the map by construction: it
-		// resolves against the URL of the module that named it, which the same route already
-		// serves.
-		expect(receipts.modules.outside).toStrictEqual([])
-		const mapped = Object.keys(receipts.modules.imports)
-		expect(receipts.closure.filter((specifier) => !mapped.includes(specifier))).toStrictEqual([])
-		expect(
-			Object.values(receipts.modules.imports).filter((url) => !url.startsWith(MODULE_PATH)),
-		).toStrictEqual([])
-		// The installed tree the map was derived against is flat, which is what lets every bare
-		// specifier resolve against the consumer's top level whatever module named it.
-		const root = join(receipts.consumer, 'node_modules')
-		expect(findNested(root)).toStrictEqual([])
-		// What the walk reached, which is the population the map was derived from: each entry is
-		// a file inside an installed `@orkestrel` package under that top level, every target the
-		// map names is among them, and the set is closed under the relative edges its own files
-		// name — a walk that stopped following a relative specifier would shrink this set
-		// silently, and the assertion following this one would still see only what remained.
-		expect(
-			receipts.modules.files.filter(
-				(file) => !file.startsWith(CLOSURE_SCOPE) || !matchesFile(join(root, ...file.split('/'))),
-			),
-		).toStrictEqual([])
-		const served = Object.values(receipts.modules.imports).map((url) =>
-			url.slice(MODULE_PATH.length),
-		)
-		expect(served.filter((target) => !receipts.modules.files.includes(target))).toStrictEqual([])
-		const unclosed = receipts.modules.files.flatMap((file) => {
-			const source = readFileSync(join(root, ...file.split('/')), 'utf8')
-			const relatives = [...source.matchAll(SPECIFIER_PATTERN)]
-				.map((match) => match[1])
-				.filter((named): named is string => named !== undefined && named.startsWith('.'))
-			return relatives
-				.map((named) => joinServed(file, named))
-				.filter((target) => !receipts.modules.files.includes(target))
-		})
-		expect(unclosed).toStrictEqual([])
-		// The core entry is reached only through the browser entry's relative edge to it, never
-		// through the import map: no bare specifier names `@orkestrel/mcp`'s root export, so its
-		// served path is among the entries the walk read and absent from every target the map
-		// names.
-		const coreEntry = '@orkestrel/mcp/dist/src/core/index.js'
-		expect(receipts.modules.files).toContain(coreEntry)
-		expect(served).not.toContain(coreEntry)
-		const read = reading.receipt
-		if (!isRecord(read)) throw new Error('The page reported no closure reading')
-		expect(Object.keys(read).sort()).toStrictEqual([...receipts.closure].sort())
-		const silent = Object.entries(read).filter(
-			(entry) => !isRecord(entry[1]) || entry[1].names === 0 || entry[1].kind === 'undefined',
-		)
-		expect(silent.map((entry) => entry[0])).toStrictEqual([])
-		expect(reading.requests).toStrictEqual([])
-		expect(reading.fetches).toBe(0)
+// The scratch tree holds the npm cache, the packed archive, and the installed
+// consumer, so its removal is registered before the first thing that can throw.
+//
+// The composition stage runs out of that same tree, so this one hook closes the stage first and
+// removes the tree after. The order is what the close buys: the child and the browser are gone
+// before the tree they hold files under is removed. The `finally` is what the removal buys: the
+// browser is launched before the guard that can throw, and the child exists before the origin
+// read, so a stage that rejected on its way up already opened both, and the `catch` around the
+// stage is what closes them. The tree's removal runs whether the stage resolved, rejected, or
+// was torn down by that `catch`.
+describe('distribution', () => {
+	afterAll(async () => {
+		try {
+			await closeReceipts()
+		} finally {
+			rmSync(SCRATCH, { force: true, recursive: true })
+		}
 	})
 
-	it('runs a page tool through an installed agent with no request at all [requires a browser]', async (context) => {
-		const receipts = await requireReceipts(context)
-		const reading = await readReceipt(receipts, 'page()')
-		expect(reading.receipt).toStrictEqual({
-			painted: [{ note: 'kyoto', text: 'receipt-1' }],
-			calls: [{ name: 'paint', success: true, value: 'receipt-1' }],
-			turns: [0, 1],
-			content: 'the note is recorded',
-			partial: false,
-			roles: ['user', 'assistant', 'tool', 'assistant'],
-			tool: ['receipt-1'],
-		})
-		expect(reading.requests).toStrictEqual([])
-		expect(reading.fetches).toBe(0)
-	})
-
-	it('completes an in-page MCP pair with no request at all [requires a browser]', async (context) => {
-		const receipts = await requireReceipts(context)
-		const reading = await readReceipt(receipts, 'pair()')
-		expect(reading.receipt).toStrictEqual({
-			// The client's own connection flag under the call that moved it: `connect` opened it
-			// and `stop` closed it.
-			connected: { connect: true, stop: false },
-			version: '2026-07-28',
-			// The display metadata and the domain annotation survive the round trip whole: the
-			// server projects `pure` onto `readOnlyHint` and the client projects it back, and
-			// neither side invents the hints the tool did not author.
-			listed: [
-				{
-					name: 'add',
-					title: 'Add two numbers',
-					description: 'Adds two numbers',
-					annotations: { pure: true },
-					parameters: {
-						type: 'object',
-						properties: {
-							a: { type: 'number' },
-							b: { type: 'number' },
+	describe('distribution classifiers', () => {
+		it('classifies synthetic export mappings without a registry stage', () => {
+			const root = join(SCRATCH, 'classifiers')
+			writeFile(
+				join(root, 'package.json'),
+				JSON.stringify({
+					type: 'commonjs',
+					exports: {
+						condition: { browser: './b.js', default: './n.js' },
+						convention: { default: './dist/src/browser/index.js' },
+						universal: { default: './shared.js' },
+						'import-shared': {
+							browser: './shared.mjs',
+							import: './shared.mjs',
+							default: './node.js',
 						},
-						required: ['a', 'b'],
+						'require-shared': {
+							browser: './shared.cjs',
+							require: './shared.cjs',
+							default: './node.js',
+						},
+						node: { node: './node.js', default: './node.js' },
+						silent: { 'module-sync': './x.cjs', import: './x.mjs' },
+						module: { require: './x.mjs' },
+						'nested-module': { require: './module/x.js' },
+						'nested-commonjs': { require: './commonjs/x.js' },
+						esm: { import: './x.mjs' },
 					},
-				},
-			],
-			outcome: { resultType: 'complete', value: 5 },
-			code: -32600,
+				}),
+			)
+			writeFile(join(root, 'module/package.json'), '{ "type": "module" }\n')
+			writeFile(join(root, 'commonjs/package.json'), '{ "type": "commonjs" }\n')
+			const manifest = readJson(join(root, 'package.json'))
+			if (!isRecord(manifest) || !isRecord(manifest.exports)) {
+				throw new Error('The classifier fixture declares no exports map')
+			}
+			const mappings = manifest.exports
+			expect({
+				condition: resolvesBrowser(mappings.condition),
+				convention: resolvesBrowser(mappings.convention),
+				universal: resolvesBrowser(mappings.universal),
+				import: resolvesBrowser(mappings['import-shared']),
+				require: resolvesBrowser(mappings['require-shared']),
+				node: resolvesBrowser(mappings.node),
+			}).toStrictEqual({
+				condition: true,
+				convention: true,
+				universal: false,
+				import: false,
+				require: false,
+				node: false,
+			})
+			expect({
+				silent: resolvesCommonJS(mappings.silent, root),
+				module: resolvesCommonJS(mappings.module, root),
+				nestedModule: resolvesCommonJS(mappings['nested-module'], root),
+				nestedCommonJS: resolvesCommonJS(mappings['nested-commonjs'], root),
+				esm: resolvesCommonJS(mappings.esm, root),
+			}).toStrictEqual({
+				silent: true,
+				module: false,
+				nestedModule: false,
+				nestedCommonJS: true,
+				esm: false,
+			})
 		})
-		expect(reading.requests).toStrictEqual([])
-		expect(reading.fetches).toBe(0)
 	})
 
-	it('dispatches an agent call into the page server with no request at all [requires a browser]', async (context) => {
-		// The note Agent's scope check writes for a call no definition advertises.
-		const refused =
-			'"missing" did not run: it is not one of the listed tools. Use a listed tool or answer with what you have.'
-		const receipts = await requireReceipts(context)
-		const reading = await readReceipt(receipts, 'bridge()')
-		expect(reading.receipt).toStrictEqual({
-			advertised: [
-				{
-					name: 'add',
-					title: 'Add two numbers',
-					description: 'Adds two numbers',
-					annotations: { pure: true },
-					parameters: {
-						type: 'object',
-						properties: {
-							a: { type: 'number' },
-							b: { type: 'number' },
-						},
-						required: ['a', 'b'],
-					},
-				},
-			],
-			// The registry the agent dispatches from holds the same metadata the wire delivered,
-			// so the projection reaches the agent rather than stopping at the client.
-			registered: {
-				name: 'add',
-				title: 'Add two numbers',
-				description: 'Adds two numbers',
-				annotations: { pure: true },
-				parameters: {
-					type: 'object',
-					properties: {
-						a: { type: 'number' },
-						b: { type: 'number' },
-					},
-					required: ['a', 'b'],
-				},
+	describe('installed package consumer', () => {
+		it('recognizes branded errors across distinct installed module copies', (context) => {
+			const stage = requireStage(context)
+			const copy = join(stage.consumer, 'error-copy')
+			cpSync(stage.installed, copy, { recursive: true })
+			const driver = join(stage.consumer, 'error-copies.mjs')
+			writeFile(driver, ERROR_COPY_DRIVER)
+			const result = runNode([driver, stage.installed, copy], stage.consumer)
+			expect(readOutput(result)).toBe('')
+			expect(result.status).toBe(0)
+		})
+
+		it('packs one archive and installs it in isolation [requires the registry]', (context) => {
+			const stage = requireStage(context)
+			expect(stage.archives).toHaveLength(1)
+			expect(existsSync(join(stage.installed, 'package.json'))).toBe(true)
+			expect(stage.entries.length).toBeGreaterThan(0)
+		})
+
+		it('ships every relative target its exports map names [requires the registry]', (context) => {
+			const stage = requireStage(context)
+			const relative = stage.targets.filter((target) => target.startsWith('./'))
+			expect(relative).not.toStrictEqual([])
+			expect(relative.filter((target) => !existsSync(join(stage.installed, target)))).toStrictEqual(
+				[],
+			)
+		})
+
+		// Every published subpath is driven, excluded by name, or reported here. A dropped
+		// one leaves no trace: no runtime test, no declaration comparison, and no place in
+		// the resolution compile, so the run reports success for a subpath it never
+		// measured.
+		it('declares types for every module it publishes [requires the registry]', (context) => {
+			const stage = requireStage(context)
+			const partitioned = [
+				...stage.entries.map((entry) => entry.subpath),
+				...stage.undeclared,
+				...stage.excluded,
+			]
+			expect(stage.undeclared).toStrictEqual([])
+			expect(partitioned.sort()).toStrictEqual([...stage.subpaths].sort())
+			// A driven subpath answers a runtime condition. One resolving a declaration and
+			// no Node or browser target compiles for a consumer and throws when that consumer
+			// loads it. Each later drive retires itself for that entry, so this assertion names
+			// the subpath rather than counting it as driven.
+			const unreachable = stage.entries.filter(
+				(entry) => !entry.module && !entry.required && !entry.browser,
+			)
+			expect(unreachable.map((entry) => entry.subpath)).toStrictEqual([])
+			const untypable = selectUntypable(stage.entries, stage.installed)
+			expect(untypable.map((entry) => entry.subpath)).toStrictEqual([])
+		})
+
+		it('refuses a subpath its exports map does not name [requires the registry]', (context) => {
+			const stage = requireStage(context)
+			const name = readManifestName(join(stage.installed, 'package.json'))
+			const driver = join(stage.consumer, ESM_DRIVER)
+			const result = runNode([driver, `${name}${ABSENT_SUBPATH}`], stage.consumer)
+			expect(result.status).not.toBe(0)
+			expect(readOutput(result)).toContain('ERR_PACKAGE_PATH_NOT_EXPORTED')
+		})
+
+		// The absent subpath is the firing control: a resolution that reports nothing
+		// for every published entry has not been shown to resolve anything at all. Each
+		// module format carries its own control, because a format that resolves nothing
+		// is silent for the same reason a resolution that resolves nothing is.
+		it('compiles a consumer under every module resolution [requires the registry]', (context) => {
+			const stage = requireStage(context)
+			const name = readManifestName(join(stage.installed, 'package.json'))
+			const pairs = RESOLUTIONS.flatMap((driver) =>
+				FORMATS.flatMap(([extension, format]) => {
+					const written = selectEntries(stage.entries, driver.conditions[format])
+					return written.length === 0 ? [] : [{ driver, extension, written }]
+				}),
+			)
+			const reported: string[] = []
+			const silent: string[] = []
+			for (const { driver, extension, written } of pairs) {
+				const label = `${driver.label}.${extension}`
+				const probe = `probe.${label}`
+				const specifiers = written.map((entry) => entry.specifier)
+				writeConsumerProbe(stage, probe, specifiers)
+				const project = writeProject(stage, probe, driver, [`./${probe}`])
+				for (const message of checkProject(stage, project)) {
+					reported.push(`${label}: ${message}`)
+				}
+				const control = `control.${label}`
+				writeConsumerProbe(stage, control, [`${name}${ABSENT_SUBPATH}`])
+				const refused = writeProject(stage, control, driver, [`./${control}`])
+				silent.push(...(checkProject(stage, refused).length === 0 ? [label] : []))
+			}
+			expect(reported).toStrictEqual([])
+			expect(silent).toStrictEqual([])
+		})
+	})
+
+	describe.for(STAGE?.entries ?? [])('installed entry $subpath', (entry) => {
+		it.runIf(entry.module)(
+			'publishes what it declares to a Node import, and no more',
+			(context) => {
+				const stage = requireStage(context)
+				// The exports-map walk resolved a declaration a typed importer reads, so an
+				// entry reaching this drive without one is reported for that rather than for
+				// what a consumer of a missing declaration goes on to say.
+				if (!entry.declaration.module) {
+					throw new Error(`${entry.subpath} publishes no import declaration`)
+				}
+				const published = driveRuntime(stage, entry.specifier, ESM_DRIVER)
+				const drivers = selectDrivers(entry, 'module')
+				expect(drivers).not.toStrictEqual([])
+				const reported = drivers.flatMap((driver) =>
+					checkSurface(stage, { entry, extension: 'ts', published, driver }),
+				)
+				expect(reported).toStrictEqual([])
 			},
-			executed: 1,
-			calls: [
-				{ name: 'add', success: true, value: 5 },
-				{
-					name: 'missing',
-					success: false,
-					value: refused,
-				},
-			],
-			turns: [0, 1, 2],
-			content: 'the sum is 5',
-			partial: false,
-			roles: ['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant'],
-			tool: ['5', refused],
-		})
-		expect(reading.requests).toStrictEqual([])
-		expect(reading.fetches).toBe(0)
-	})
-
-	it('carries a caller abort into the page server handler [requires a browser]', async (context) => {
-		const receipts = await requireReceipts(context)
-		const reading = await readReceipt(receipts, 'cancel()')
-		const read = reading.receipt
-		if (!isRecord(read)) throw new Error('The page reported no cancellation reading')
-		// This package does not carry the cancellation notification's own `reason` into the
-		// per-request abort, so the reason the hosted handler reads is whatever aborted the
-		// request rather than the sentence the caller passed to `abort`. That limit is why the
-		// receipt pins the error's class instead of its sentence. The client's refusal beside it
-		// is this package's own wording and is pinned whole.
-		const { reason, ...settled } = read
-		expect(String(reason)).toContain('AbortError')
-		expect(settled).toStrictEqual({
-			calls: [
-				{
-					name: 'hold',
-					success: false,
-					value: "MCP request 'tools/call' was aborted",
-				},
-			],
-			partial: true,
-			turns: [0, 1],
-		})
-		expect(reading.requests).toStrictEqual([])
-		expect(reading.fetches).toBe(0)
-	})
-
-	it('spends one relay request per model turn and runs the tool in the page [requires a browser]', async (context) => {
-		const receipts = await requireReceipts(context)
-		const relay = `${receipts.origin}${RELAY_PATH}`
-		const reading = await readReceipt(
-			receipts,
-			`relay(${JSON.stringify(relay)}, ${JSON.stringify(CREDENTIAL)})`,
 		)
-		expect(reading.receipt).toStrictEqual({
-			painted: [{ note: 'kyoto', text: 'receipt-1' }],
-			calls: [{ name: 'paint', success: true, value: 'receipt-1' }],
-			turns: [0, 1],
-			content: 'the note is recorded',
-			partial: false,
-			roles: ['user', 'assistant', 'tool', 'assistant'],
-			tool: ['receipt-1'],
-		})
-		expect(reading.requests).toStrictEqual([relay, relay])
-		expect(reading.fetches).toBe(2)
-		expect(await readRelayed(receipts)).toStrictEqual({
-			relay: 2,
-			served: [
-				{ roles: ['user'], tools: ['paint'] },
-				{ roles: ['user', 'assistant', 'tool'], tools: ['paint'] },
-			],
-		})
+
+		it.runIf(entry.required)(
+			'publishes what it declares to a Node require, and no more',
+			(context) => {
+				const stage = requireStage(context)
+				if (!entry.declaration.commonjs) {
+					throw new Error(`${entry.subpath} publishes no require declaration`)
+				}
+				const published = driveRuntime(stage, entry.specifier, CJS_DRIVER)
+				// A subpath whose `require` resolves to a module that no typed CommonJS
+				// consumer can compile against carries no declared side to compare here, and
+				// whether it may publish one at all is the untypable set's question rather
+				// than this drive's. The preceding runtime drive ran either way.
+				const drivers = selectDrivers(entry, 'commonjs')
+				expect(drivers).not.toStrictEqual([])
+				const reported = drivers.flatMap((driver) =>
+					checkSurface(stage, { entry, extension: 'cts', published, driver }),
+				)
+				expect(reported).toStrictEqual([])
+			},
+		)
+
+		it.runIf(entry.browser)(
+			'publishes what it declares to a real browser, and no more [requires a browser]',
+			async (context) => {
+				const stage = requireStage(context)
+				if (!entry.declaration.browser) {
+					throw new Error(`${entry.subpath} publishes no browser declaration`)
+				}
+				const options = resolveBrowser(resolvePinnedBrowser(), process.platform, process.env)
+				const browser = await launchBrowser(options).catch((error: unknown) => {
+					const cause = `${describeBrowser(options)} was rejected: ${String(error)}`
+					if (RELEASE) throw new Error(`The release gate requires a browser, and ${cause}`)
+					return context.skip(`No browser launched. ${cause}`)
+				})
+				try {
+					const bundle = await bundleEntry(stage, entry)
+					const published = await readBrowserExports(browser, bundle)
+					// A browser consumer reads the installed declarations through a bundler, so
+					// that is the one driver this face answers under.
+					const reported = checkSurface(stage, {
+						entry,
+						extension: 'ts',
+						published,
+						driver: BROWSER_DRIVER,
+					})
+					expect(reported).toStrictEqual([])
+				} finally {
+					await browser.close()
+				}
+			},
+		)
 	})
 
-	// The relay route carries an `authorize` callback, and the preceding receipt presents the
-	// credential it accepts. A relay that stopped calling that callback would leave every
-	// assertion before this one green, so this one presents a credential the consumer's fixture
-	// does not hold and reads what the installed relay answers. The route's own accounting is
-	// read after it, which is what separates a relay that refused the turn from a route that
-	// never saw it.
-	//
-	// The dial is made from this process rather than from the page. Chromium reports a refused
-	// resource load on the page's console, the page reader raises a console error rather than
-	// measuring it, and the only way to tell that line from the unresolved-module error the
-	// reader exists to catch is to match wording Chromium owns.
-	it('refuses a relay turn presenting a credential the fixture does not hold [requires a browser]', async (context) => {
-		const receipts = await requireReceipts(context)
-		const response = await fetch(`${receipts.origin}${RELAY_PATH}`, {
-			method: 'POST',
-			headers: { authorization: REFUSED, 'content-type': 'application/json' },
-			body: JSON.stringify({ messages: [{ role: 'user', content: 'record the note kyoto' }] }),
+	describe('installed artifacts composed in a page', () => {
+		it('evaluates every @orkestrel entry the installed agent imports [requires a browser]', async (context) => {
+			const receipts = await requireReceipts(context)
+			const reading = await readReceipt(receipts, 'closure()')
+			expect(receipts.closure.length).toBeGreaterThan(0)
+			// Every bare specifier the walk reached is served from the consumer's own `node_modules`
+			// through the import map, so nothing was bundled and nothing was left for a resolver this
+			// page does not have. A relative specifier is absent from the map by construction: it
+			// resolves against the URL of the module that named it, which the same route already
+			// serves.
+			expect(receipts.modules.outside).toStrictEqual([])
+			const mapped = Object.keys(receipts.modules.imports)
+			expect(receipts.closure.filter((specifier) => !mapped.includes(specifier))).toStrictEqual([])
+			expect(
+				Object.values(receipts.modules.imports).filter((url) => !url.startsWith(MODULE_PATH)),
+			).toStrictEqual([])
+			// The installed tree the map was derived against is flat, which is what lets every bare
+			// specifier resolve against the consumer's top level whatever module named it.
+			const root = join(receipts.consumer, 'node_modules')
+			expect(findNested(root)).toStrictEqual([])
+			// What the walk reached, which is the population the map was derived from: each entry is
+			// a file inside an installed `@orkestrel` package under that top level, every target the
+			// map names is among them, and the set is closed under the relative edges its own files
+			// name — a walk that stopped following a relative specifier would shrink this set
+			// silently, and the assertion following this one would still see only what remained.
+			expect(
+				receipts.modules.files.filter(
+					(file) => !file.startsWith(CLOSURE_SCOPE) || !matchesFile(join(root, ...file.split('/'))),
+				),
+			).toStrictEqual([])
+			const served = Object.values(receipts.modules.imports).map((url) =>
+				url.slice(MODULE_PATH.length),
+			)
+			expect(served.filter((target) => !receipts.modules.files.includes(target))).toStrictEqual([])
+			const unclosed = receipts.modules.files.flatMap((file) => {
+				const source = readFileSync(join(root, ...file.split('/')), 'utf8')
+				const relatives = [...source.matchAll(SPECIFIER_PATTERN)]
+					.map((match) => match[1])
+					.filter((named): named is string => named !== undefined && named.startsWith('.'))
+				return relatives
+					.map((named) => joinServed(file, named))
+					.filter((target) => !receipts.modules.files.includes(target))
+			})
+			expect(unclosed).toStrictEqual([])
+			// The core entry is reached only through the browser entry's relative edge to it, never
+			// through the import map: no bare specifier names `@orkestrel/mcp`'s root export, so its
+			// served path is among the entries the walk read and absent from every target the map
+			// names.
+			const coreEntry = '@orkestrel/mcp/dist/src/core/index.js'
+			expect(receipts.modules.files).toContain(coreEntry)
+			expect(served).not.toContain(coreEntry)
+			const read = reading.receipt
+			if (!isRecord(read)) throw new Error('The page reported no closure reading')
+			expect(Object.keys(read).sort()).toStrictEqual([...receipts.closure].sort())
+			const silent = Object.entries(read).filter(
+				(entry) => !isRecord(entry[1]) || entry[1].names === 0 || entry[1].kind === 'undefined',
+			)
+			expect(silent.map((entry) => entry[0])).toStrictEqual([])
+			expect(reading.requests).toStrictEqual([])
+			expect(reading.fetches).toBe(0)
 		})
-		expect(response.status).toBe(401)
-		expect(await response.text()).toBe('')
-		expect(await readRelayed(receipts)).toStrictEqual({
-			relay: 1,
-			served: [{ roles: ['user'], tools: [] }],
-		})
-	})
 
-	it('reports one deliberate request on the request log and the counter [requires a browser]', async (context) => {
-		const receipts = await requireReceipts(context)
-		const control = `${receipts.origin}${CONTROL_PATH}`
-		const reading = await readReceipt(receipts, `control(${JSON.stringify(control)})`)
-		expect(reading.receipt).toStrictEqual({ status: 200, text: 'control' })
-		expect(reading.requests).toStrictEqual([control])
-		expect(reading.fetches).toBe(1)
+		it('runs a page tool through an installed agent with no request at all [requires a browser]', async (context) => {
+			const receipts = await requireReceipts(context)
+			const reading = await readReceipt(receipts, 'page()')
+			expect(reading.receipt).toStrictEqual({
+				painted: [{ note: 'kyoto', text: 'receipt-1' }],
+				calls: [{ name: 'paint', success: true, value: 'receipt-1' }],
+				turns: [0, 1],
+				content: 'the note is recorded',
+				partial: false,
+				roles: ['user', 'assistant', 'tool', 'assistant'],
+				tool: ['receipt-1'],
+			})
+			expect(reading.requests).toStrictEqual([])
+			expect(reading.fetches).toBe(0)
+		})
+
+		it('completes an in-page MCP pair with no request at all [requires a browser]', async (context) => {
+			const receipts = await requireReceipts(context)
+			const reading = await readReceipt(receipts, 'pair()')
+			expect(reading.receipt).toStrictEqual({
+				// The client's own connection flag under the call that moved it: `connect` opened it
+				// and `stop` closed it.
+				connected: { connect: true, stop: false },
+				version: '2026-07-28',
+				// The display metadata and the domain annotation survive the round trip whole: the
+				// server projects `pure` onto `readOnlyHint` and the client projects it back, and
+				// neither side invents the hints the tool did not author.
+				listed: [
+					{
+						name: 'add',
+						title: 'Add two numbers',
+						description: 'Adds two numbers',
+						annotations: { pure: true },
+						parameters: {
+							type: 'object',
+							properties: {
+								a: { type: 'number' },
+								b: { type: 'number' },
+							},
+							required: ['a', 'b'],
+						},
+					},
+				],
+				outcome: { resultType: 'complete', value: 5 },
+				code: -32600,
+			})
+			expect(reading.requests).toStrictEqual([])
+			expect(reading.fetches).toBe(0)
+		})
+
+		it('dispatches an agent call into the page server with no request at all [requires a browser]', async (context) => {
+			// The note Agent's scope check writes for a call no definition advertises.
+			const refused =
+				'"missing" did not run: it is not one of the listed tools. Use a listed tool or answer with what you have.'
+			const receipts = await requireReceipts(context)
+			const reading = await readReceipt(receipts, 'bridge()')
+			expect(reading.receipt).toStrictEqual({
+				advertised: [
+					{
+						name: 'add',
+						title: 'Add two numbers',
+						description: 'Adds two numbers',
+						annotations: { pure: true },
+						parameters: {
+							type: 'object',
+							properties: {
+								a: { type: 'number' },
+								b: { type: 'number' },
+							},
+							required: ['a', 'b'],
+						},
+					},
+				],
+				// The registry the agent dispatches from holds the same metadata the wire delivered,
+				// so the projection reaches the agent rather than stopping at the client.
+				registered: {
+					name: 'add',
+					title: 'Add two numbers',
+					description: 'Adds two numbers',
+					annotations: { pure: true },
+					parameters: {
+						type: 'object',
+						properties: {
+							a: { type: 'number' },
+							b: { type: 'number' },
+						},
+						required: ['a', 'b'],
+					},
+				},
+				executed: 1,
+				calls: [
+					{ name: 'add', success: true, value: 5 },
+					{
+						name: 'missing',
+						success: false,
+						value: refused,
+					},
+				],
+				turns: [0, 1, 2],
+				content: 'the sum is 5',
+				partial: false,
+				roles: ['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant'],
+				tool: ['5', refused],
+			})
+			expect(reading.requests).toStrictEqual([])
+			expect(reading.fetches).toBe(0)
+		})
+
+		it('carries a caller abort into the page server handler [requires a browser]', async (context) => {
+			const receipts = await requireReceipts(context)
+			const reading = await readReceipt(receipts, 'cancel()')
+			const read = reading.receipt
+			if (!isRecord(read)) throw new Error('The page reported no cancellation reading')
+			// This package does not carry the cancellation notification's own `reason` into the
+			// per-request abort, so the reason the hosted handler reads is whatever aborted the
+			// request rather than the sentence the caller passed to `abort`. That limit is why the
+			// receipt pins the error's class instead of its sentence. The client's refusal beside it
+			// is this package's own wording and is pinned whole.
+			const { reason, ...settled } = read
+			expect(String(reason)).toContain('AbortError')
+			expect(settled).toStrictEqual({
+				calls: [
+					{
+						name: 'hold',
+						success: false,
+						value: "MCP request 'tools/call' was aborted",
+					},
+				],
+				partial: true,
+				turns: [0, 1],
+			})
+			expect(reading.requests).toStrictEqual([])
+			expect(reading.fetches).toBe(0)
+		})
+
+		it('spends one relay request per model turn and runs the tool in the page [requires a browser]', async (context) => {
+			const receipts = await requireReceipts(context)
+			const relay = `${receipts.origin}${RELAY_PATH}`
+			const reading = await readReceipt(
+				receipts,
+				`relay(${JSON.stringify(relay)}, ${JSON.stringify(CREDENTIAL)})`,
+			)
+			expect(reading.receipt).toStrictEqual({
+				painted: [{ note: 'kyoto', text: 'receipt-1' }],
+				calls: [{ name: 'paint', success: true, value: 'receipt-1' }],
+				turns: [0, 1],
+				content: 'the note is recorded',
+				partial: false,
+				roles: ['user', 'assistant', 'tool', 'assistant'],
+				tool: ['receipt-1'],
+			})
+			expect(reading.requests).toStrictEqual([relay, relay])
+			expect(reading.fetches).toBe(2)
+			expect(await readRelayed(receipts)).toStrictEqual({
+				relay: 2,
+				served: [
+					{ roles: ['user'], tools: ['paint'] },
+					{ roles: ['user', 'assistant', 'tool'], tools: ['paint'] },
+				],
+			})
+		})
+
+		// The relay route carries an `authorize` callback, and the preceding receipt presents the
+		// credential it accepts. A relay that stopped calling that callback would leave every
+		// assertion before this one green, so this one presents a credential the consumer's fixture
+		// does not hold and reads what the installed relay answers. The route's own accounting is
+		// read after it, which is what separates a relay that refused the turn from a route that
+		// never saw it.
+		//
+		// The dial is made from this process rather than from the page. Chromium reports a refused
+		// resource load on the page's console, the page reader raises a console error rather than
+		// measuring it, and the only way to tell that line from the unresolved-module error the
+		// reader exists to catch is to match wording Chromium owns.
+		it('refuses a relay turn presenting a credential the fixture does not hold [requires a browser]', async (context) => {
+			const receipts = await requireReceipts(context)
+			const response = await fetch(`${receipts.origin}${RELAY_PATH}`, {
+				method: 'POST',
+				headers: { authorization: REFUSED, 'content-type': 'application/json' },
+				body: JSON.stringify({ messages: [{ role: 'user', content: 'record the note kyoto' }] }),
+			})
+			expect(response.status).toBe(401)
+			expect(await response.text()).toBe('')
+			expect(await readRelayed(receipts)).toStrictEqual({
+				relay: 1,
+				served: [{ roles: ['user'], tools: [] }],
+			})
+		})
+
+		it('reports one deliberate request on the request log and the counter [requires a browser]', async (context) => {
+			const receipts = await requireReceipts(context)
+			const control = `${receipts.origin}${CONTROL_PATH}`
+			const reading = await readReceipt(receipts, `control(${JSON.stringify(control)})`)
+			expect(reading.receipt).toStrictEqual({ status: 200, text: 'control' })
+			expect(reading.requests).toStrictEqual([control])
+			expect(reading.fetches).toBe(1)
+		})
 	})
 })

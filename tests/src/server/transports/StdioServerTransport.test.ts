@@ -258,7 +258,7 @@ describe('StdioServerTransport — lifecycle', () => {
 		await transport.close()
 	})
 
-	it('close restores listeners on both caller-owned streams and rejects a pending send', async () => {
+	it('restores listeners on both caller-owned streams and rejects a pending send on close', async () => {
 		const input = new PassThrough()
 		const releases: Array<() => void> = []
 		const output = new Writable({
@@ -351,7 +351,7 @@ describe('StdioServerTransport — lifecycle', () => {
 		expect(input.writableEnded).toBe(false)
 	})
 
-	it('close() twice is a no-op and start() after close stays refused', async () => {
+	it('treats a second close as a no-op and keeps start after close refused', async () => {
 		const input = new PassThrough()
 		const output = new PassThrough()
 		const transport = new StdioServerTransport(input, output)
@@ -371,7 +371,7 @@ describe('StdioServerTransport — lifecycle', () => {
 		]).toEqual([0, 0, 0])
 	})
 
-	it('the input stream close event releases the executing listener and its siblings', async () => {
+	it('releases the executing listener and its siblings on input stream close', async () => {
 		const input = new PassThrough()
 		const output = new PassThrough()
 		const transport = new StdioServerTransport(input, output)
@@ -390,7 +390,7 @@ describe('StdioServerTransport — lifecycle', () => {
 		]).toEqual([0, 0, 0])
 	})
 
-	it('the session is undefined for the stateless v1', async () => {
+	it('exposes an undefined session for stateless v1', async () => {
 		const input = new PassThrough()
 		const output = new PassThrough()
 		const transport = new StdioServerTransport(input, output)

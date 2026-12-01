@@ -172,7 +172,7 @@ describe('HTTPDisconnect', () => {
 		expect(disconnect.signal.aborted).toBe(true)
 	})
 
-	it('does not abort graceful completion while its final read is still draining', async () => {
+	it('preserves graceful completion while its final read is still draining', async () => {
 		const completion = Promise.withResolvers<void>()
 		const stream = createDeferredStream(completion)
 		const disconnect = new HTTPDisconnect(new AbortController().signal, { interval: 10 })
@@ -192,7 +192,7 @@ describe('HTTPDisconnect', () => {
 			expect(disconnect.signal.aborted).toBe(false)
 		} finally {
 			completion.resolve()
-			if (!body.locked) await body.cancel()
+			await (body.locked ? Promise.resolve() : body.cancel())
 		}
 	})
 
@@ -336,7 +336,7 @@ describe('HTTPDisconnect', () => {
 	// The control, drawn from OUTSIDE the population the preceding rows cover: a FIRST bridge is
 	// never refused, and the stream it was given still ticks. A guard that refused every call
 	// would satisfy the preceding rows while removing the class's whole reason to exist.
-	it('CONTROL — a first bridge on a fresh disconnect is accepted and ticks', async () => {
+	it('accepts a first bridge on a fresh disconnect and ticks [control]', async () => {
 		const stream = createStreamStub({ pending: true })
 		const disconnect = new HTTPDisconnect(new AbortController().signal, { interval: 10 })
 

@@ -106,7 +106,7 @@ describe('MCPTextStreamController — delegated lifecycle', () => {
 	// Disposal is the member every pump discharges its ownership through, so it has to end
 	// the TYPED exchange rather than this adapter: a pump holding only the serialized arm is
 	// still the owner of the producer and the request lifetime behind it.
-	it('disposing the serialized face ends the TYPED exchange, not just the adapter', async () => {
+	it('ends the TYPED exchange on disposal, not just the adapter', async () => {
 		const closure = new AbortController()
 		const typed = createControlledStream(createParkedStream(), closure)
 		const text = new MCPTextStreamController(typed)

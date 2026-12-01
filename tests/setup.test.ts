@@ -16,50 +16,162 @@ import {
 	MCP_METHOD_HEADER,
 	MCP_MODERN_VERSION,
 	MCP_PROTOCOL_VERSION_HEADER,
+	MCP_UNSUPPORTED_VERSION,
 	parseJSONRPCMessage,
 	parseRequestContext,
 } from '@src/core'
-import { createToolManager } from '@orkestrel/tool'
+import { createTool, createToolManager } from '@orkestrel/tool'
 import { isRecord } from '@orkestrel/contract'
-import { collect, createRecorder, requireValue, waitForDelay } from '@orkestrel/test'
 import {
+	collect,
+	createRecorder,
+	executeScenarios,
+	requireValue,
+	waitForDelay,
+} from '@orkestrel/test'
+import {
+	buildClientHandshakeResponse,
+	buildDataEvent,
+	buildFormCall,
+	buildLegacyHandshakeResponse,
+	buildListedTool,
+	buildMixedCall,
+	buildModernCall,
 	buildNestedRecord,
-	inspectNestedFixture,
-	MCPFixtureCell,
+	buildPeerCallResponse,
+	buildPeerDiscovery,
+	buildPeerError,
+	buildPeerProgress,
+	buildProtectedPayload,
+	buildTaskCall,
+	buildTaskRequest,
+	ClientLifecycleProbe,
 	collectSSE,
+	completeExecution,
+	completeFixtureHandshake,
+	connectTaskClient,
+	countFrames,
+	createAbortTools,
+	createAccessorSignal,
+	createAnnotatedServer,
+	createBinderServer,
+	createBoundClient,
+	createBoundedServer,
+	createBoundedTools,
 	createCalculatorServer,
+	createCallPeer,
+	createClientLifecycleProbe,
+	createClientLifecycleScenarios,
+	createControlledStream,
+	createDeferredTasks,
+	createDispatchPeer,
+	createEndlessFetch,
+	createFaultContinuation,
+	createFaultServer,
+	createFixedTasks,
+	createFixturePeer,
+	createForgedResponsePeer,
+	createGuessableTasks,
+	createHandlerFaultServer,
 	createHeaderProjectionRequest,
+	createHeldMethod,
+	createHeldReply,
 	createHostileCorpus,
 	createHostilePeer,
+	createInputProbe,
+	createInputServer,
 	createJSONRPCNotification,
 	createJSONRPCRequest,
+	createLegacyFaults,
+	createLegacyPeer,
+	createLegacyTools,
+	createListingPeer,
 	createLoopbackTransport,
 	createManualClock,
 	createMemoryTransport,
+	createMemoryTransportPair,
+	createModernFaults,
+	createMutableTasks,
+	createPagedServer,
+	createPeerServer,
+	createPeerTools,
 	createProducerScript,
+	createReplayStream,
+	createReadFaultTasks,
+	createRecordedTasks,
 	createRecordingTransport,
+	createRegistrySubscription,
+	createRejectResolverHook,
+	createResolverHook,
+	createRound,
+	createRPCMessage,
+	createServerTools,
+	createSignalRecorder,
+	createSourceFaultServer,
+	createSSEResponse,
+	createStartFaultTasks,
+	createStubbornTasks,
 	createSubscriptionRequest,
+	createSubscriptionServer,
+	createTaskFixtureServer,
 	createTaskServer,
+	createTestServer,
+	createTextController,
 	createThrowingKeys,
+	createToolRefresh,
+	createWatchedTasks,
+	createWritePeer,
+	declineAsyncTask,
+	declineFixtureTask,
+	DenyingToolManager,
+	drainStream,
+	drainText,
 	GUARD_KEY_NAMES,
 	HEADER_PROJECTION_CONTEXTS,
+	inspectNestedFixture,
 	inspectOwnerOfLastResort,
 	isMCPMethodHandler,
+	MCPFixtureCell,
+	MCPValueFixture,
+	MemoryCompletion,
+	MemoryContinuation,
+	MemoryPromptManager,
 	MemoryResourceManager,
 	MODERN_METADATA,
 	modernRequest,
+	nextNotification,
 	OWNER_OF_LAST_RESORT_SPELLINGS,
 	postJSON,
 	probeDuplex,
 	probeOwnership,
+	readAbsentTask,
+	readCreatedTask,
+	readFixtureKeys,
+	readInputRound,
 	readMethods,
+	readPeerRequestId,
+	readResultRecord,
+	readSealedState,
 	readSSEStream,
+	readStreamAnswer,
+	readStreamFault,
+	readTextAnswer,
+	readTextFault,
+	readUnaryAnswer,
+	RECORDED_ABORT_DEADLINES,
+	recordAbortTimeout,
+	refreshTools,
+	respondAlternateMethod,
+	respondFixtureMethod,
+	scheduleTaskReads,
+	startTask,
+	sweepGuard,
 	TASK_CAPABILITIES,
 	TestTaskManager,
 	throwOnRead,
 	waitForSettlement,
 } from './setup.js'
-import { startBrowserFixture } from './setupServer.js'
+import { readMCPMatrix, startBrowserFixture } from './setupServer.js'
 
 // Proof of `tests/setup.ts` — the host-independent infrastructure every project loads.
 //
@@ -108,7 +220,7 @@ describe('createProducerScript', () => {
 			expect(await pending).toEqual({ done: true, value: undefined })
 		} finally {
 			controller.abort()
-			await iterator.return?.()
+			await iterator.return?.(undefined)
 		}
 	})
 
@@ -124,7 +236,7 @@ describe('createProducerScript', () => {
 			expect(await iterator.next()).toEqual({ done: false, value: frame })
 			await expect(iterator.next()).rejects.toBe(error)
 		} finally {
-			await iterator.return?.()
+			await iterator.return?.(undefined)
 		}
 	})
 })
@@ -583,11 +695,14 @@ describe('the SSE readers', () => {
 			},
 		})
 
-		const seen: string[] = []
-		for await (const event of readSSEStream(new Response(body))) {
-			seen.push(event.data)
-			if (seen.length === 2) break
-		}
+		const iterator = readSSEStream(new Response(body))[Symbol.asyncIterator]()
+		const first = await iterator.next()
+		const second = await iterator.next()
+		await iterator.return?.(undefined)
+		const seen = [
+			first.done ? undefined : first.value.data,
+			second.done ? undefined : second.value.data,
+		]
 
 		expect(seen).toEqual(['first', 'second'])
 		expect(await collectSSE(new Response(null))).toEqual([])
@@ -887,5 +1002,390 @@ describe('createMCPServer over the shared fixtures', () => {
 		} finally {
 			peer.close()
 		}
+	})
+})
+
+describe('stream and SSE message fixtures', () => {
+	it('builds SSE payloads, RPC messages, and drains held streams', async () => {
+		const eventText = buildDataEvent({ ok: true })
+		const sseResponse = createSSEResponse(eventText)
+		const rpc = createRPCMessage({ method: 'ping', id: 21 })
+		const held = await createHeldReply()
+		const controlled = createControlledStream(await createHeldReply())
+		const [notes, finalReply] = await drainStream(held)
+		const controller = createTextController(await createHeldReply())
+		const [chunks, finalText] = await drainText(controller)
+		const methodStream = await createHeldMethod(createJSONRPCRequest({ id: 33 }))
+		const [methodNotes, methodFinal] = await drainStream(methodStream)
+
+		expect(eventText).toBe('data: {"ok":true}\n\n')
+		expect(sseResponse.headers.get('content-type')).toBe('text/event-stream')
+		expect('method' in rpc && rpc.method).toBe('ping')
+		expect(notes.length).toBe(2)
+		expect(finalReply.result).toEqual({ done: true })
+		expect(chunks.length).toBe(2)
+		expect(finalText).toContain('"done":true')
+		expect(methodNotes.length).toBe(2)
+		expect(methodFinal.id).toBe(33)
+		await controlled[Symbol.asyncDispose]()
+	})
+
+	it('reads stream, text, unary, record, and fault answers safely', async () => {
+		const server = createTestServer()
+		const streamAnswer = readStreamAnswer(
+			new (await import('@src/core')).MCPStreamController(
+				await createHeldReply(),
+				new AbortController().signal,
+				new AbortController(),
+			),
+		)
+		const textAnswer = readTextAnswer(createTextController(await createHeldReply()))
+		const unary = readUnaryAnswer(
+			await server.dispatch(createJSONRPCRequest({ method: 'initialize', id: 41 })),
+		)
+		const record = readResultRecord(unary)
+		const streamFault = await readStreamFault(buildJSONRPCResult(1, { ok: true }))
+		const textFault = await readTextFault(
+			'{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"missing"}}',
+		)
+
+		expect(Symbol.asyncIterator in streamAnswer).toBe(true)
+		expect(Symbol.asyncIterator in textAnswer).toBe(true)
+		expect(isRecord(record)).toBe(true)
+		expect(streamFault).toBeUndefined()
+		expect(textFault).toBe(-32601)
+		expect(() => readStreamAnswer(undefined)).toThrow(
+			'expected a held-open stream, got a unary answer',
+		)
+		expect(() => readTextAnswer('plain')).toThrow(
+			'expected a serialized held-open stream, got a unary answer',
+		)
+		expect(() => readResultRecord(undefined)).toThrow('expected a response, got undefined')
+		await streamAnswer[Symbol.asyncDispose]()
+		await textAnswer[Symbol.asyncDispose]()
+	})
+})
+
+describe('server and client binder fixtures', () => {
+	it('connects memory transport pairs with bounded, binder, annotated, and paged servers', async () => {
+		const [serverEnd, clientEnd] = createMemoryTransportPair()
+		const binder = createBinderServer()
+		const bounded = createBoundedServer()
+		const signals: AbortSignal[] = []
+		const release = new MCPFixtureCell<(() => void) | undefined>(undefined)
+		const recorded = createSignalRecorder(binder, signals, release)
+		const unbind = bindServer(recorded, serverEnd)
+		const client = createBoundClient(clientEnd)
+		const unbindClient = bindClient(client, clientEnd)
+		await client.connect()
+		const tools = await client.tools()
+		const paged = createPagedServer(1)
+		const pagedAnswer = readResultRecord(
+			readUnaryAnswer(await paged.dispatch(modernRequest('tools/list', 51))),
+		)
+		const serverTools = createServerTools()
+		const serverAnswer = readResultRecord(
+			readUnaryAnswer(await createAnnotatedServer().dispatch(modernRequest('tools/list', 52))),
+		)
+
+		expect(tools.map((tool) => tool.name)).toEqual(['add'])
+		expect(signals.length).toBeGreaterThan(0)
+		expect(bounded.limit.message).toBe(240)
+		expect(pagedAnswer['nextCursor']).toBe('1')
+		expect(serverTools.tools().length).toBe(3)
+		expect(Array.isArray(serverAnswer['tools'])).toBe(true)
+		await client.disconnect()
+		unbindClient()
+		unbind()
+	})
+
+	it('builds forged peer, accessor signals, endless fetch, and method responder fixtures', async () => {
+		const peer = createForgedResponsePeer()
+		const seen = createRecorder<readonly [JSONRPCMessage]>()
+		peer.emitter.on('message', seen.handler)
+		await peer.send(modernRequest('server/discover', 61))
+		const captured = new AbortController()
+		const replacement = new AbortController()
+		const reads = new MCPFixtureCell(0)
+		const carrier = createAccessorSignal(captured, replacement, 'replaced', reads)
+		const endless = createEndlessFetch()
+		const abortController = new AbortController()
+		const response = await endless.answer('http://localhost/sse', {
+			signal: abortController.signal,
+		})
+		const primary = await respondFixtureMethod(createJSONRPCRequest({ id: 62 }))
+		const alternate = await respondAlternateMethod(createJSONRPCRequest({ id: 63 }))
+		await completeFixtureHandshake()
+
+		expect(seen.calls.length).toBe(1)
+		expect(carrier.signal).toBe(captured.signal)
+		expect(carrier.signal).toBe(replacement.signal)
+		expect(captured.signal.aborted).toBe(true)
+		abortController.abort()
+		await expect(response.text()).rejects.toThrow('response body cancelled')
+		expect(endless.cancelled).toBe(1)
+		expect(primary.result).toEqual({ from: 'ok' })
+		expect(alternate.result).toEqual({ from: 'other' })
+	})
+})
+
+describe('hook, guard, and value fixtures', () => {
+	it('sweeps guards, tracks resolver hooks, and records abort deadlines', async () => {
+		const intrinsic = Promise.withResolvers
+		const resolved = createRecorder<readonly []>()
+		const rejected = createRecorder<readonly []>()
+		try {
+			Promise.withResolvers = createResolverHook(intrinsic, resolved.handler)
+			const pair = Promise.withResolvers<number>()
+			pair.resolve(1)
+			await expect(pair.promise).resolves.toBe(1)
+
+			Promise.withResolvers = createRejectResolverHook(intrinsic, rejected.handler)
+			const failing = Promise.withResolvers<number>()
+			failing.reject(new Error('fail'))
+			await expect(failing.promise).rejects.toThrow('fail')
+		} finally {
+			Promise.withResolvers = intrinsic
+		}
+
+		const fixture = new MCPValueFixture()
+		const signal = recordAbortTimeout(5_000)
+
+		expect(resolved.calls.length).toBe(1)
+		expect(rejected.calls.length).toBe(1)
+		expect(sweepGuard(readFixtureKeys, [{ code: 1, message: 'ok' }])).toEqual([])
+		expect(readFixtureKeys(null)).toBe(false)
+		expect(fixture.value).toBe(true)
+		expect(signal).toBeInstanceOf(AbortSignal)
+		expect(RECORDED_ABORT_DEADLINES.includes(5_000)).toBe(true)
+	})
+})
+
+describe('loopback and legacy peer fixtures', () => {
+	it('exercises dispatch, call, listing, write, and denying tool fixtures', async () => {
+		const dispatchPeer = createDispatchPeer(createPeerServer())
+		const client = createMCPClient({ transport: dispatchPeer })
+		await client.connect()
+		const id = readPeerRequestId(dispatchPeer, 1)
+		const handshake = buildClientHandshakeResponse(71, '2025-11-25')
+		const discovery = buildPeerDiscovery(72)
+		const callResponse = buildPeerCallResponse(73, { resultType: 'complete', content: [] })
+		const listedTool = buildListedTool('tool-a')
+		const progress = buildPeerProgress(74, 50)
+		const errorReply = buildPeerError(75, MCP_UNSUPPORTED_VERSION, { supported: [] })
+		const peerTools = createPeerTools()
+		const denying = new DenyingToolManager()
+		const tool = createTool({ name: 'alpha', execute: () => 1 })
+		denying.add(tool)
+		const deniedResult = await denying.execute({ id: 'c1', name: 'alpha', arguments: {} })
+
+		expect(id).toBeDefined()
+		expect(handshake.result).toBeDefined()
+		expect(discovery.result).toBeDefined()
+		expect(callResponse.result).toBeDefined()
+		expect(listedTool['name']).toBe('tool-a')
+		expect('method' in progress && progress.method).toBe('notifications/progress')
+		expect(errorReply.error?.code).toBe(MCP_UNSUPPORTED_VERSION)
+		expect(peerTools.tools().length).toBe(3)
+		expect(denying.consulted).toEqual(['alpha'])
+		expect(deniedResult.success).toBe(false)
+		await client.disconnect()
+
+		const callPeer = createCallPeer((req) =>
+			buildPeerCallResponse(req.id ?? 1, {
+				resultType: 'complete',
+				content: [{ type: 'text', text: 'ok' }],
+			}),
+		)
+		const listPeer = createListingPeer(() => ({
+			resultType: 'complete',
+			tools: [buildListedTool('one')],
+		}))
+		const writePeer = createWritePeer(false)
+		expect(callPeer.duplex).toBe(true)
+		expect(listPeer.duplex).toBe(true)
+		await expect(writePeer.send(modernRequest('tools/call', 76))).rejects.toThrow('write failed')
+		callPeer.release()
+	})
+
+	it('drives fixture and legacy peer lifecycles and tools', async () => {
+		const fixturePeer = createFixturePeer({
+			reply: (request) => (request.id === undefined ? undefined : buildPeerDiscovery(request.id)),
+		})
+		await fixturePeer.start()
+		await fixturePeer.send(modernRequest('server/discover', 81))
+		await fixturePeer.close()
+
+		const legacyPeer = createLegacyPeer()
+		await legacyPeer.start()
+		await legacyPeer.send(createJSONRPCRequest({ method: 'initialize', id: 82 }))
+		await legacyPeer.close()
+		const handshake = buildLegacyHandshakeResponse(83, '2025-11-25')
+		const legacyTools = createLegacyTools()
+
+		expect(fixturePeer.sent).toEqual(['server/discover'])
+		expect(legacyPeer.sent.length).toBe(1)
+		expect(handshake.result).toBeDefined()
+		expect(legacyTools.tools().length).toBeGreaterThan(0)
+	})
+})
+
+describe('subscription, refresh, prompt, and completion fixtures', () => {
+	it('covers subscription servers, abort tools, refresh, prompts, and completion', async () => {
+		const subServer = createSubscriptionServer(createProducerScript({ frames: [] }))
+		const regSub = await createRegistrySubscription()
+		const abortTools = createAbortTools()
+		const refresh = createToolRefresh()
+		await refresh.client.connect()
+		const refreshed = await refreshTools(refresh.client, refresh.tools, [])
+		const promptManager = new MemoryPromptManager()
+		const completion = new MemoryCompletion()
+		const matched = await nextNotification(
+			createReplayStream([createJSONRPCNotification('notifications/tools/list_changed')]),
+			'notifications/tools/list_changed',
+		)
+
+		expect(declineFixtureTask()).toBeUndefined()
+		expect(subServer.identity.name).toBe('subscription-server')
+		expect(abortTools.tools.tools().length).toBe(2)
+		abortTools.release()
+		regSub.close()
+		expect(refreshed.installed).toEqual(['remote'])
+		await refresh.close()
+		expect(promptManager.prompts({}, METHOD_OPTIONS).prompts.length).toBe(1)
+		expect(
+			completion.complete(
+				{ ref: { type: 'ref/prompt', name: 'greet' }, argument: { name: 'person', value: '' } },
+				METHOD_OPTIONS,
+			)?.values,
+		).toEqual(['Ada', 'Grace'])
+		expect(matched?.method).toBe('notifications/tools/list_changed')
+	})
+})
+
+describe('fault, input continuation, and task fixtures', () => {
+	it('covers continuation, round, input server, probe, and task builders', async () => {
+		const continuation = new MemoryContinuation()
+		const sealed = await continuation.seal('payload')
+		continuation.corrupt('tampered')
+		const opened = await continuation.open(sealed)
+		const faultCell = new MCPFixtureCell('')
+		const faultMode = new MCPFixtureCell<'reject' | 'oversize'>('reject')
+		const faultCont = createFaultContinuation(faultCell, faultMode)
+		await faultCont.seal('{"a":1}')
+		const round = createRound()
+		const mixed = buildMixedCall()
+		const modern = buildModernCall({ name: 'echo' })
+		const inputServer = createInputServer(createServerTools())
+		const probe = createInputProbe()
+		const formCall = buildFormCall(91)
+		const inputAnswer = readUnaryAnswer(await probe.server.dispatch(formCall))
+		const roundInfo = readInputRound(inputAnswer)
+		const sealedState = readSealedState(probe, 0)
+		const protectedPayload = buildProtectedPayload()
+
+		expect(opened).toBe('tampered')
+		await expect(faultCont.open('carrier')).rejects.toThrow('continuation provider detail')
+		expect(round.requests['approval']?.method).toBe('elicitation/create')
+		expect(mixed['name']).toBe('echo')
+		expect(modern.method).toBe('tools/call')
+		expect(inputServer.identity.name).toBe('input-loopback')
+		expect(roundInfo.requestState.length).toBeGreaterThan(0)
+		expect(sealedState.name).toBe('echo')
+		expect(protectedPayload).toContain('operator-1')
+	})
+
+	it.for(createModernFaults())('runs modern fault scenario $name', async (scenario) => {
+		const code = await readStreamFault(await scenario.server.dispatch(scenario.request))
+		expect(typeof code).toBe('number')
+	})
+
+	it.for(createLegacyFaults())('runs legacy fault scenario $name', async (scenario) => {
+		const code = await readStreamFault(await scenario.server.dispatch(scenario.request))
+		expect(typeof code).toBe('number')
+	})
+
+	it('covers fault servers and bounded tool helpers', async () => {
+		const faultServer = createFaultServer(() => {
+			throw new Error('boom')
+		})
+		const handlerFault = createHandlerFaultServer()
+		const sourceFault = createSourceFaultServer()
+		const boundedTools = createBoundedTools('small', 123)
+		const execution = completeExecution()
+
+		expect(faultServer.identity.name).toBe('test-server')
+		expect(handlerFault.identity.name).toBe('test-server')
+		expect(sourceFault.identity.name).toBe('test-server')
+		expect(boundedTools.tools()[0]?.name).toBe('small')
+		expect(execution.resultType).toBe('complete')
+	})
+
+	it('covers task fixture servers, managers, and polling helpers', async () => {
+		const fixed = createFixedTasks({
+			taskId: 'f1',
+			status: 'working',
+			createdAt: 'a',
+			lastUpdatedAt: 'b',
+			ttlMs: null,
+		})
+		const details = new Map()
+		details.set('k1', {
+			taskId: 't1',
+			status: 'working',
+			createdAt: 'a',
+			lastUpdatedAt: 'b',
+			ttlMs: null,
+		})
+		const mutable = createMutableTasks(details)
+		const deferred = createDeferredTasks()
+		const guessable = createGuessableTasks()
+		const invoked: string[] = []
+		const watched = createWatchedTasks(async () => undefined, invoked)
+		const startFault = createStartFaultTasks()
+		const stubborn = createStubbornTasks(new Map(), [])
+		const readFault = createReadFaultTasks()
+		const recordedSeen: Array<typeof METHOD_OPTIONS> = []
+		const recorded = createRecordedTasks(guessable, recordedSeen)
+		const server = createTaskFixtureServer({ tasks: guessable, deferral: () => 'created-id' })
+		const createdTaskId = await readCreatedTask(server, 'task-create')
+		const taskScenario = await connectTaskClient({ poll: 10 })
+		const clientTaskId = await startTask(taskScenario.client)
+		const reads = await scheduleTaskReads(taskScenario.client, clientTaskId, 1, 5)
+		await taskScenario.tasks.settle()
+		await taskScenario.client.disconnect()
+
+		expect((await fixed.start('k', TASK_CONTEXT, METHOD_OPTIONS)).taskId).toBe('f1')
+		expect((await mutable.start('k1', TASK_CONTEXT, METHOD_OPTIONS)).taskId).toBe('t1')
+		expect((await deferred.start('k', TASK_CONTEXT, METHOD_OPTIONS)).taskId).toBe('task-late')
+		expect(await readAbsentTask()).toBeNull()
+		await watched.update('t1', {}, METHOD_OPTIONS)
+		await watched.abort('t1', METHOD_OPTIONS)
+		expect(invoked).toEqual(['update:t1', 'abort:t1'])
+		expect(() => startFault.start('k', TASK_CONTEXT, METHOD_OPTIONS)).toThrow(
+			'manager start detail',
+		)
+		await stubborn.abort('s1', METHOD_OPTIONS)
+		expect((await stubborn.task('s1', METHOD_OPTIONS))?.status).toBe('completed')
+		expect(() => readFault.task('t1', METHOD_OPTIONS)).toThrow('manager read detail')
+		await recorded.task(createdTaskId, METHOD_OPTIONS)
+		expect(recordedSeen.length).toBe(1)
+		expect(await declineAsyncTask()).toBeUndefined()
+		expect(buildTaskCall({ name: 'echo' }).method).toBe('tools/call')
+		expect(buildTaskRequest('tasks/get', { taskId: 'x' }, 1).method).toBe('tasks/get')
+		expect(reads.length).toBeGreaterThan(0)
+		expect(countFrames(taskScenario.transport.frames, 'tools/call')).toBe(1)
+	})
+})
+
+describe('client lifecycle matrix probe', () => {
+	it('drives client lifecycle scenarios through ClientLifecycleProbe', async () => {
+		const matrix = readMCPMatrix('client-lifecycle')
+		const scenarios = createClientLifecycleScenarios(matrix)
+		const probe = createClientLifecycleProbe()
+
+		expect(probe).toBeInstanceOf(ClientLifecycleProbe)
+		await executeScenarios(scenarios, () => createClientLifecycleProbe())
+		expect(scenarios.length).toBe(14)
 	})
 })

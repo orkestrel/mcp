@@ -162,7 +162,7 @@ describe('allowsOrigin — loopback default, explicit validation, and upstream d
 		}
 	})
 
-	it('does not trust a present origin merely because it matches the request URL', () => {
+	it('rejects trusting a present origin merely because it matches the request URL', () => {
 		const request = new Request('https://server.example/mcp', {
 			headers: { origin: 'https://server.example' },
 		})
@@ -170,7 +170,7 @@ describe('allowsOrigin — loopback default, explicit validation, and upstream d
 		expect(allowsOrigin(request, { origins: ['https://server.example'] })).toBe(true)
 	})
 
-	it('does not mistake a hostname beginning with 127 for an IPv4 loopback literal', () => {
+	it('rejects a hostname beginning with 127 as an IPv4 loopback literal', () => {
 		const request = new Request('https://server.example/mcp', {
 			headers: { origin: 'http://127.evil.example.test:37757' },
 		})

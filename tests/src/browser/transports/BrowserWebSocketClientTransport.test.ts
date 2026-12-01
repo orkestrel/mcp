@@ -15,7 +15,7 @@ import { createJSONRPCRequest, MODERN_METADATA, waitForSettlement } from '../../
 const serverURL = inject('server')
 
 describe('BrowserWebSocketClientTransport — close releases the socket it bound', () => {
-	it('close settles a start whose handshake has not opened', async () => {
+	it('settles a start whose handshake has not opened when close runs', async () => {
 		const transport = new BrowserWebSocketClientTransport({ url: `${serverURL}/mcp` })
 		const starting = transport.start()
 

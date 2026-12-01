@@ -150,13 +150,13 @@ describe('createDuplexClientTransport', () => {
 		expect(adapted.session).toBeUndefined()
 	})
 
-	it('start is a no-op (the duplex channel is already open)', async () => {
+	it('resolves start as a no-op because the duplex channel is already open', async () => {
 		const adapted = createDuplexClientTransport(createMemoryTransport())
 
 		await expect(adapted.start()).resolves.toBeUndefined()
 	})
 
-	it('send serializes ONE message and writes it via the duplex transport', async () => {
+	it('serializes ONE message on send and writes it via the duplex transport', async () => {
 		const transport = createMemoryTransport()
 		const adapted = createDuplexClientTransport(transport)
 
@@ -165,7 +165,7 @@ describe('createDuplexClientTransport', () => {
 		expect(transport.sent).toEqual([JSON.stringify({ jsonrpc: '2.0', method: 'ping', id: 1 })])
 	})
 
-	it('close closes the underlying duplex transport', async () => {
+	it('closes the underlying duplex transport on close', async () => {
 		const transport = createMemoryTransport()
 		const adapted = createDuplexClientTransport(transport)
 

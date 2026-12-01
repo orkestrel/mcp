@@ -39,7 +39,7 @@ await new GuideCommand({
 	} = await import('@orkestrel/guide')
 	const { requireValue } = await import('@orkestrel/test')
 	const { createScratch } = await import('@orkestrel/test/server')
-	const { createToolRefresh, refreshTools } = await import('./setup.js')
+	const { createToolRefresh, nextNotification, refreshTools } = await import('./setup.js')
 	const { findMissingNamedImports } = await import('./setupServer.js')
 
 	const { MCPFixtureCell } = await import('./setup.js')
@@ -93,7 +93,7 @@ await new GuideCommand({
 		})
 	})
 
-	it('manifest lists at least one guide', () => {
+	it('lists at least one guide in the manifest', () => {
 		expect(parity.input).toEqual([])
 		expect(rows.length).toBeGreaterThan(0)
 		expect(own.entry.spec).toBe(GUIDE_SPEC)
@@ -225,7 +225,7 @@ await new GuideCommand({
 		// refusal needs to mean anything, and it is also what a widened `module` breaks — a face that
 		// swallows its neighbour's module leaves that neighbour nothing of its own to refuse, so the
 		// row reports an empty control instead of passing on a refusal it has stopped making.
-		for (const face of FACES) {
+		const FACE_NEIGHBOURS = FACES.map((face) => {
 			const published = createSource({ files, module: face.module })
 				.surface()
 				.map((symbol) => symbol.name)
@@ -238,20 +238,24 @@ await new GuideCommand({
 					),
 				).filter((name) => !published.includes(name)),
 			)
+			return { specifier: face.specifier, neighbours }
+		})
 
-			it(`refuses every name a neighbouring face owns on ${face.specifier}`, () => {
+		it.for(FACE_NEIGHBOURS)(
+			'refuses every name a neighbouring face owns on $specifier',
+			({ specifier, neighbours }) => {
 				for (const foreign of neighbours) {
 					expect(foreign.length).toBeGreaterThan(0)
 					expect(
 						findMissingNamedImports(
-							`import { ${foreign.join(', ')} } from '${face.specifier}'`,
+							`import { ${foreign.join(', ')} } from '${specifier}'`,
 							SOURCES,
 							'@orkestrel/mcp',
 						),
 					).toEqual(foreign)
 				}
-			})
-		}
+			},
+		)
 
 		// Both brace shapes, single-line and multiline, since the multiline one is the shape a real
 		// guide example reaches for as soon as it imports more than a name or two.
@@ -575,22 +579,27 @@ await new GuideCommand({
 		},
 	])
 
-	for (const entry of POPULATIONS) {
-		const source = createSource({ files: entry.files, module: entry.module })
+	const POPULATION_SOURCES = POPULATIONS.map((entry) => ({
+		...entry,
+		source: createSource({ files: entry.files, module: entry.module }),
+	}))
 
-		describe(`${entry.name}`, () => {
-			it('has non-empty direct and barrel populations', () => {
-				expect(source.exports().length).toBeGreaterThan(0)
-				expect(source.surface().length).toBeGreaterThan(0)
-			})
-			it('strands exactly its expected declarations', () => {
-				expect(findMissingSymbols(source.exports(), source.surface())).toEqual(entry.stranded)
-			})
-			it('re-exports exactly its expected phantom symbols', () => {
-				expect(findMissingSymbols(source.surface(), source.exports())).toEqual(entry.phantom)
-			})
+	describe.for(POPULATION_SOURCES)('$name', (entry) => {
+		it('has non-empty direct and barrel populations', () => {
+			expect(entry.source.exports().length).toBeGreaterThan(0)
+			expect(entry.source.surface().length).toBeGreaterThan(0)
 		})
-	}
+		it('strands exactly its expected declarations', () => {
+			expect(findMissingSymbols(entry.source.exports(), entry.source.surface())).toEqual(
+				entry.stranded,
+			)
+		})
+		it('re-exports exactly its expected phantom symbols', () => {
+			expect(findMissingSymbols(entry.source.surface(), entry.source.exports())).toEqual(
+				entry.phantom,
+			)
+		})
+	})
 
 	// Every behavioural interface a face publishes owes a `## Methods` table. The per-interface
 	// loop below iterates the tables the GUIDE already carries, so an interface with no table at
@@ -598,148 +607,152 @@ await new GuideCommand({
 	// nothing reports the hole. This reads the population from the SOURCE instead, which is the
 	// side that can grow, and the membership is asserted non-empty so a mistyped face — two
 	// empty populations differ by nothing — cannot pass it vacuously.
-	for (const face of FACES) {
-		const faceSource = requireValue(
-			SOURCES.get(face.specifier),
-			`Unmapped specifier: ${face.specifier}`,
-		)
-		describe(`${face.specifier} behavioural interfaces`, () => {
-			it('documents a Methods table for every interface declaring call-signature members', () => {
-				const documented = own.guide.methods().map((group) => group.interface)
-				const behavioural = faceSource
-					.surface()
-					.filter((symbol) => symbol.keyword === 'interface')
-					.map((symbol) => symbol.name)
-					.filter((name) => faceSource.methods(name).length > 0)
+	const FACE_SOURCES = FACES.map((face) => ({
+		specifier: face.specifier,
+		faceSource: requireValue(SOURCES.get(face.specifier), `Unmapped specifier: ${face.specifier}`),
+	}))
 
-				expect(behavioural.length).toBeGreaterThan(0)
-				expect(findMissing(behavioural, documented)).toEqual([])
-			})
+	describe.for(FACE_SOURCES)('$specifier behavioural interfaces', ({ faceSource }) => {
+		it('documents a Methods table for every interface declaring call-signature members', () => {
+			const documented = own.guide.methods().map((group) => group.interface)
+			const behavioural = faceSource
+				.surface()
+				.filter((symbol) => symbol.keyword === 'interface')
+				.map((symbol) => symbol.name)
+				.filter((name) => faceSource.methods(name).length > 0)
+
+			expect(behavioural.length).toBeGreaterThan(0)
+			expect(findMissing(behavioural, documented)).toEqual([])
 		})
-	}
+	})
 
-	for (const { entry, guide, source } of rows) {
-		describe(`${entry.concept}`, () => {
-			it('uses only listed fence languages', () => {
-				expect(parity.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
+	const ROW_CASES = rows.map(({ entry, guide, source }) => ({
+		concept: entry.concept,
+		entry,
+		guide,
+		source,
+		methodGroups: guide.methods().map((group) => ({
+			interfaceName: group.interface,
+			group,
+			members: source.methods(group.interface).map((method) => method.name),
+			documented: group.methods.map((method) => method.name),
+			entity: group.interface.replace(/Interface$/, ''),
+			examples:
+				group.interface.replace(/Interface$/, '') === group.interface
+					? source.examples(group.interface).map((example) => example.name)
+					: source
+							.examples(group.interface)
+							.map((example) => example.name)
+							.concat(
+								source
+									.examples(group.interface.replace(/Interface$/, ''))
+									.map((example) => example.name),
+							),
+		})),
+	}))
 
-			it('extracts non-empty aggregate barrel and documented surfaces', () => {
-				expect(source.surface().length).toBeGreaterThan(0)
-				expect(guide.surface().length).toBeGreaterThan(0)
-			})
-			it('re-exports every direct declaration that is not named internal', () => {
-				const stranded = findMissingSymbols(source.exports(), source.surface())
-				expect(stranded.filter((key) => !INTERNAL.includes(key))).toEqual([])
-			})
-			it('names no symbol internal that the barrel already exports', () => {
-				const stranded = findMissingSymbols(source.exports(), source.surface())
-				expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
-			})
-			it('re-exports only direct declarations', () => {
-				expect(findMissingSymbols(source.surface(), source.exports())).toEqual([])
-			})
-			it('documents every barrel export', () => {
-				expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
-			})
-			it('documents only barrel exports', () => {
-				expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
-			})
+	describe.for(ROW_CASES)('$concept', ({ entry, guide, source, methodGroups }) => {
+		it('uses only listed fence languages', () => {
+			expect(parity.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
 
-			it('exposes no hidden module-scope declarations', () => {
-				expect(source.hidden().map(computeSymbolKey)).toEqual([])
+		it('extracts non-empty aggregate barrel and documented surfaces', () => {
+			expect(source.surface().length).toBeGreaterThan(0)
+			expect(guide.surface().length).toBeGreaterThan(0)
+		})
+		it('re-exports every direct declaration that is not named internal', () => {
+			const stranded = findMissingSymbols(source.exports(), source.surface())
+			expect(stranded.filter((key) => !INTERNAL.includes(key))).toEqual([])
+		})
+		it('names no symbol internal that the barrel already exports', () => {
+			const stranded = findMissingSymbols(source.exports(), source.surface())
+			expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
+		})
+		it('re-exports only direct declarations', () => {
+			expect(findMissingSymbols(source.surface(), source.exports())).toEqual([])
+		})
+		it('documents every barrel export', () => {
+			expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
+		})
+		it('documents only barrel exports', () => {
+			expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
+		})
+
+		it('exposes no hidden module-scope declarations', () => {
+			expect(source.hidden().map(computeSymbolKey)).toEqual([])
+		})
+
+		describe.for(methodGroups)('$interfaceName', ({ group, members, documented, entity }) => {
+			it('documents at least one method', () => {
+				expect(group.methods.length).toBeGreaterThan(0)
 			})
-
-			for (const group of guide.methods()) {
-				const members = source.methods(group.interface).map((method) => method.name)
-				const documented = group.methods.map((method) => method.name)
-				const entity = group.interface.replace(/Interface$/, '')
-				describe(`${group.interface}`, () => {
-					it('documents at least one method', () => {
-						expect(group.methods.length).toBeGreaterThan(0)
-					})
-					it('documents every interface method', () => {
-						expect(findMissing(members, documented)).toEqual([])
-					})
-					it('documents no phantom method', () => {
-						expect(findMissing(documented, members)).toEqual([])
-					})
-					it(`${entity} exposes no undocumented method`, () => {
-						const extra =
-							entity === group.interface
-								? []
-								: findMissing(
-										source.methods(entity).map((method) => method.name),
-										documented,
-									)
-						expect(extra).toEqual([])
-					})
-				})
-			}
-
-			// The equality gate: a `Summary` cell against its export's description paragraph, a
-			// titled fence against the `@example` of that title. `findDrift` owns the comparison
-			// and names both sides; converge the two sides through the native entry, never by
-			// weakening this assertion. `findDrift` pairs an example only where a title is
-			// present on both sides, so an untitled `@example` block is outside this case. Each
-			// collected line is the spec, the key, and each side's text or `absent` — the same
-			// worklist `npm run test:guides` prints, so a failure here is read the way that command's
-			// output is.
-			it('keeps every compared summary and example equal to its source', () => {
-				expect(parity.drift.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			it('documents every interface method', () => {
+				expect(findMissing(members, documented)).toEqual([])
 			})
-
-			it('documents an example for every Surface function', () => {
-				expect(parity.examples.functions.filter((finding) => finding.spec === entry.spec)).toEqual(
-					[],
-				)
+			it('documents no phantom method', () => {
+				expect(findMissing(documented, members)).toEqual([])
 			})
-
-			for (const group of guide.methods()) {
-				const entity = group.interface.replace(/Interface$/, '')
-				const documented = group.methods.map((method) => method.name)
-				const examples =
+			it('exposes no undocumented method on the implementing entity', () => {
+				const extra =
 					entity === group.interface
-						? source.examples(group.interface).map((example) => example.name)
-						: source
-								.examples(group.interface)
-								.map((example) => example.name)
-								.concat(source.examples(entity).map((example) => example.name))
-				describe(`${group.interface} examples`, () => {
-					it('documents an example for every method', () => {
-						const fences = guide
-							.fences()
-							.filter((fence) => fence.language === EXAMPLE_LANGUAGE)
-							.map((fence) => fence.code)
-						expect(findUnexampled(documented, fences, examples)).toEqual([])
-					})
-				})
-			}
-
-			it('named imports reference only real exports in every ```ts fence', () => {
-				const fences = guide.fences().filter((fence) => fence.language === EXAMPLE_LANGUAGE)
-				for (const fence of fences) {
-					expect(findMissingNamedImports(fence.code, SOURCES, '@orkestrel/mcp')).toEqual([])
-				}
-			})
-
-			it('resolves every relative link', () => {
-				const broken = guide
-					.links()
-					.filter((href) => !isExternalLink(href))
-					.map((href) => resolveLink(entry.spec, href))
-					.filter((path) => !source.exists(path))
-				expect(broken).toEqual([])
-			})
-			it('links only to test files that exist', () => {
-				const missing = guide
-					.tests()
-					.map((href) => resolveLink(entry.spec, href))
-					.filter((path) => !source.exists(path))
-				expect(missing).toEqual([])
+						? []
+						: findMissing(
+								source.methods(entity).map((method) => method.name),
+								documented,
+							)
+				expect(extra).toEqual([])
 			})
 		})
-	}
+
+		// The equality gate: a `Summary` cell against its export's description paragraph, a
+		// titled fence against the `@example` of that title. `findDrift` owns the comparison
+		// and names both sides; converge the two sides through the native entry, never by
+		// weakening this assertion. `findDrift` pairs an example only where a title is
+		// present on both sides, so an untitled `@example` block is outside this case. Each
+		// collected line is the spec, the key, and each side's text or `absent` — the same
+		// worklist `npm run test:guides` prints, so a failure here is read the way that command's
+		// output is.
+		it('keeps every compared summary and example equal to its source', () => {
+			expect(parity.drift.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('documents an example for every Surface function', () => {
+			expect(parity.examples.functions.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		describe.for(methodGroups)('$interfaceName examples', ({ documented, examples }) => {
+			it('documents an example for every method', () => {
+				const fences = guide
+					.fences()
+					.filter((fence) => fence.language === EXAMPLE_LANGUAGE)
+					.map((fence) => fence.code)
+				expect(findUnexampled(documented, fences, examples)).toEqual([])
+			})
+		})
+
+		it('references only real exports in named imports across every ts fence', () => {
+			const fences = guide.fences().filter((fence) => fence.language === EXAMPLE_LANGUAGE)
+			for (const fence of fences) {
+				expect(findMissingNamedImports(fence.code, SOURCES, '@orkestrel/mcp')).toEqual([])
+			}
+		})
+
+		it('resolves every relative link', () => {
+			const broken = guide
+				.links()
+				.filter((href) => !isExternalLink(href))
+				.map((href) => resolveLink(entry.spec, href))
+				.filter((path) => !source.exists(path))
+			expect(broken).toEqual([])
+		})
+		it('links only to test files that exist', () => {
+			const missing = guide
+				.tests()
+				.map((href) => resolveLink(entry.spec, href))
+				.filter((path) => !source.exists(path))
+			expect(missing).toEqual([])
+		})
+	})
 
 	describe('guides/mcp.md § stdio transport — what the spawned child actually receives', () => {
 		const owned = new MCPFixtureCell<
@@ -762,7 +775,7 @@ await new GuideCommand({
 			delete process.env[INHERITED.key]
 		})
 
-		it('MERGES a provided env over process.env, so the child inherits every key the guide says it does', async () => {
+		it('merges a provided env over process.env, so the child inherits every key the guide says it does', async () => {
 			const inherited = process.env['PATH']
 			expect(typeof inherited).toBe('string')
 			expect(inherited).not.toBe('')
@@ -781,7 +794,7 @@ await new GuideCommand({
 			expect(report['absent']).toBeUndefined()
 		})
 
-		it('CONTROL — a raw spawn whose env REPLACES the parent withholds every key only the parent carries', async () => {
+		it('withholds every parent-only key when a raw spawn replaces env [control]', async () => {
 			const report = await reportThroughReplacingSpawn()
 
 			expect(report['inherited']).toBeUndefined()
@@ -789,7 +802,7 @@ await new GuideCommand({
 			expect(report['supplied']).toBe('supplied')
 		})
 
-		it('PIPES the child stderr, so the parent stderr never receives a byte of it', async () => {
+		it('pipes the child stderr, so the parent stderr never receives a byte of it', async () => {
 			const report = await reportThroughTransport()
 
 			// A fresh pipe the supervisor made, rather than a descriptor this process handed down.
@@ -803,7 +816,7 @@ await new GuideCommand({
 			expect(report['pipe']).toBe(true)
 		})
 
-		it("CONTROL — a raw spawn with stdio 'inherit' hands the child the exact descriptor its parent holds", async () => {
+		it("hands the child the exact parent descriptor when a raw spawn uses stdio 'inherit' [control]", async () => {
 			const held = requireValue(owned.value)
 
 			const report = await reportThroughInheritingSpawn(held.descriptor)
@@ -815,14 +828,14 @@ await new GuideCommand({
 			expect(held.scratch.read(STDERR_FILE)).toBe(STDERR_SENTINEL)
 		})
 
-		it('RETAINS that piped stderr as evidence, so the sentinel survives the transport close', async () => {
+		it('retains that piped stderr as evidence, so the sentinel survives the transport close', async () => {
 			// The bytes the parent never received are the bytes `evidence` carries. A pipe the guide
 			// documents as retained is only retained if a consumer can still read it after the child is
 			// gone, and this is the reading the guide's evidence sentence rests on.
 			expect(await readEvidenceThroughTransport()).toBe(STDERR_SENTINEL)
 		})
 
-		it('CONTROL — the same child left unasked writes no stderr and reads an empty tail', async () => {
+		it('reads an empty tail when the same child is left unasked and writes no stderr [control]', async () => {
 			expect(await readSilentEvidenceThroughTransport()).toBe('')
 		})
 	})
@@ -848,7 +861,7 @@ await new GuideCommand({
 			})
 		})
 
-		it('CONTROL — the bare dispatcher the comment names refuses that same handshake', async () => {
+		it('refuses the same legacy handshake on the bare dispatcher the comment names [control]', async () => {
 			const answer = await driveStdioServer(createGuideServer(), LEGACY_INITIALIZE)
 
 			expect(answer).toEqual({
@@ -963,16 +976,8 @@ await new GuideCommand({
 				await notifications.next()
 				const outcome = new MCPFixtureCell(await refreshTools(fixture.client, fixture.tools, []))
 				fixture.remote.add(createTool({ name: 'added', execute: () => 'added' }))
-				for await (const notification of notifications) {
-					if (notification.method === 'notifications/tools/list_changed') {
-						outcome.value = await refreshTools(
-							fixture.client,
-							fixture.tools,
-							outcome.value.installed,
-						)
-						break
-					}
-				}
+				await nextNotification(notifications, 'notifications/tools/list_changed')
+				outcome.value = await refreshTools(fixture.client, fixture.tools, outcome.value.installed)
 				expect(outcome.value).toEqual({
 					installed: ['remote', 'added'],
 					collisions: [],
@@ -1004,21 +1009,18 @@ await new GuideCommand({
 				fixture.remote.add(
 					createTool({ name: 'remote', title: 'Replacement', execute: () => 'replacement' }),
 				)
-				for await (const notification of notifications) {
-					if (notification.method !== 'notifications/tools/list_changed') continue
-					outcome.value = await refreshTools(fixture.client, fixture.tools, outcome.value.installed)
-					if (fixture.remote.tool('remote') === undefined) {
-						refreshed.push('removed')
-						break
-					}
-					expect(fixture.tools.tool('remote')).not.toBe(previous)
-					expect(fixture.tools.tool('remote')?.title).toBe('Replacement')
-					expect(
-						await fixture.tools.execute({ id: 'run', name: 'remote', arguments: {} }),
-					).toMatchObject({ success: true, value: 'replacement' })
-					refreshed.push('replaced')
-					fixture.remote.remove('remote')
-				}
+				await nextNotification(notifications, 'notifications/tools/list_changed')
+				outcome.value = await refreshTools(fixture.client, fixture.tools, outcome.value.installed)
+				expect(fixture.tools.tool('remote')).not.toBe(previous)
+				expect(fixture.tools.tool('remote')?.title).toBe('Replacement')
+				expect(
+					await fixture.tools.execute({ id: 'run', name: 'remote', arguments: {} }),
+				).toMatchObject({ success: true, value: 'replacement' })
+				refreshed.push('replaced')
+				fixture.remote.remove('remote')
+				await nextNotification(notifications, 'notifications/tools/list_changed')
+				outcome.value = await refreshTools(fixture.client, fixture.tools, outcome.value.installed)
+				refreshed.push('removed')
 				expect(refreshed).toEqual(['replaced', 'removed'])
 				expect(outcome.value).toEqual({ installed: [], collisions: [], failures: [] })
 				expect(fixture.tools.tool('remote')).toBeUndefined()

@@ -1,28 +1,24 @@
 import type { MiddlewareHandler } from '@orkestrel/server'
-import { FACE, SOURCES } from './setupServer.js'
 import {
-	buildInputContext,
-	respondFixtureOK,
-	closeResource,
-	createClockMiddleware,
-	createDelayMiddleware,
-	createRequestStub,
-	createStreamStub,
-	duplexPair,
-	findMissingNamedImports,
-	flushSocket,
-	isIncomingMessage,
-	openClientSocket,
-	readClientFrames,
-	startServer,
-	startUpgradeServer,
-	upgradeRequest,
+	applyBrowserCORS,
+	authenticateCaller,
+	buildCallArguments,
 	buildConformanceCompletion,
 	buildConformanceInput,
 	buildConformanceMessages,
 	buildConformanceOptions,
 	buildConformanceRound,
 	buildConformanceTools,
+	buildInputContext,
+	buildInputResponse,
+	buildInputResponses,
+	buildSchemaRecord,
+	buildSessionMessage,
+	callAnnotated,
+	callTool,
+	closeResource,
+	collectEvidence,
+	collectFixtureLines,
 	CONFORMANCE_AUTH,
 	CONFORMANCE_CANDIDATES,
 	CONFORMANCE_CLIENT_SCENARIOS,
@@ -39,30 +35,161 @@ import {
 	CONFORMANCE_ROUNDS,
 	CONFORMANCE_SPEC,
 	CONFORMANCE_TEMPLATE,
+	connectClient,
+	createBearerGuard,
+	createBrokenResponse,
+	createClockMiddleware,
+	createDelayMiddleware,
+	createDeferredStream,
+	createGuideServer,
+	createHeaderCarrier,
+	createHeaderRequest,
+	createInboundRecorder,
+	createLegacyPostHandler,
+	createRawWebSocketHandler,
+	createRecordingWebSocketHandler,
+	createRegistry,
+	createRemoteServer,
+	createRequestStub,
+	createServerRoutingCases,
+	createSessionLifecycleProbe,
+	createSessionLifecycleScenarios,
+	createStdioPair,
+	createStreamStub,
+	createTaskProjectionRow,
+	createTaskSchemaRow,
+	decodeFixtureFrames,
+	disconnectHTTP,
+	drainRecorded,
+	driveCall,
+	driveStdioChild,
+	driveStdioServer,
+	DuplexEnd,
+	duplexPair,
+	echoHeaders,
+	encodeFixtureFrame,
+	evaluateServerRoutingCase,
 	executeConformance,
+	executeConformanceClient,
+	executeConformanceDriver,
 	executeRunner,
+	FACE,
+	findLegacyOwners,
+	findListenId,
+	findMissingNamedImports,
+	flushSocket,
+	formatConformanceDrift,
+	formatConformanceValue,
+	isIncomingMessage,
+	killDescendant,
+	openClientSocket,
+	openSessionStream,
 	parseConformance,
 	parseConformanceClients,
 	parseConformanceOutcome,
+	postSession,
+	pushTrigger,
+	raiseFault,
+	readBurstSubscription,
+	readClientFrames,
+	readCompleteTaskResult,
 	readConformanceAnswers,
-	readConformanceTemplate,
+	readConformanceDrift,
 	readConformanceRelease,
+	readConformanceTemplate,
+	readCreateTaskResult,
+	readDescendantPid,
+	readDescriptorIdentity,
+	readEvidenceThroughTransport,
+	readFileDigest,
+	readGuideBoundCall,
+	readGuideCapacityRefusal,
+	readGuideClientVersion,
+	readGuideProgressClaim,
+	readGuideSubscription,
+	readHTTPInvocation,
+	readMCPMatrix,
+	readProjectSource,
+	readReceivedSchema,
+	readReport,
+	readSchemaPath,
+	readSchemaValue,
+	readScriptedCalls,
+	readSilentEvidenceThroughTransport,
+	readSpawnReport,
+	readStdioLine,
+	readStdioReply,
+	readTaskCapability,
+	readTaskNotificationMetadata,
+	readTaskNotificationShape,
+	readTaskRequiredness,
+	readTaskSchema,
+	readTaskSubscription,
+	readTaskVariant,
+	reportFault,
+	reportThroughInheritingSpawn,
+	reportThroughReplacingSpawn,
+	reportThroughTransport,
 	resolveConformanceDriver,
 	resolveConformanceRunner,
+	respondFixtureOK,
+	sendHTTPResponse,
+	SessionLifecycleProbe,
+	SessionStreamRecorder,
+	SOURCES,
+	spawnBurstClient,
+	spawnClient,
+	spawnDeafClient,
+	spawnDescendantClient,
+	spawnDescendantStderrClient,
+	spawnEvidenceClient,
+	spawnHandledEvidenceClient,
+	spawnResolvedEvidenceClient,
+	startBogusAcceptServer,
+	startBrowserFixture,
+	startClosingPeer,
 	startConformance,
+	startEndlessStream,
+	startErrorPeer,
+	startHoldingPeer,
+	startHTTP,
+	startMCP,
+	startServer,
+	startSession,
+	startStack,
+	startUpgradeServer,
+	startWs,
+	startWsMCP,
+	sumArguments,
+	takeEvents,
+	triggerPush,
+	upgradeRequest,
+	waitForEvidence,
+	waitForStdioClose,
 } from './setupServer.js'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { createDispatcher } from '@orkestrel/router'
 import { createServer } from '@orkestrel/server'
 import { encodeWebSocketFrame, WEBSOCKET_OPCODE_TEXT } from '@orkestrel/websocket'
-import { upgradeRequestPath } from '@src/server'
-import { waitForDelay, createRecorder } from '@orkestrel/test'
+import { createNodeWebSocketClientTransport, upgradeRequestPath } from '@src/server'
+import {
+	createRecorder,
+	createTeardown,
+	executeScenarios,
+	scanMatrixCases,
+	waitForCondition,
+	waitForDelay,
+} from '@orkestrel/test'
+import { createScratch } from '@orkestrel/test/server'
+import { createHTTPClientTransport, createMCPLegacy, MCP_SESSION_HEADER } from '@src/core'
+import { createTool, createToolManager } from '@orkestrel/tool'
 import {
 	createMCPClient,
 	createMCPServer,
 	MCP_META_SERVER,
 	MCP_METHOD_HEADER,
 	MCP_MODERN_VERSION,
+	MCP_NAME_HEADER,
 	MCP_PROTOCOL_VERSION_HEADER,
 } from '@src/core'
 import {
@@ -77,8 +204,11 @@ import {
 	postJSON,
 } from './setup.js'
 import { isRecord } from '@orkestrel/contract'
-import { existsSync } from 'node:fs'
-import { normalize, resolve } from 'node:path'
+import { closeSync, existsSync, openSync } from 'node:fs'
+import { createServer as createHTTPServer } from 'node:http'
+import { normalize, join, resolve } from 'node:path'
+import { spawn } from 'node:child_process'
+import { PassThrough } from 'node:stream'
 
 // Proof of `tests/setupServer.ts` — the Node-only harnesses the server suites are driven over.
 //
@@ -902,5 +1032,373 @@ describe('startConformance', () => {
 		} finally {
 			await handle.stop()
 		}
+	})
+})
+
+describe('server HTTP, session, and browser fixtures', () => {
+	const teardown = createTeardown()
+	afterEach(() => teardown.destroy())
+
+	it('connects remote, guarded, stateless HTTP, WebSocket, and legacy POST servers', async () => {
+		const remote = createRemoteServer()
+		const connected = await connectClient(teardown, { guardSecret: 'secret-token' })
+		const guarded = createBearerGuard('abc')
+		const mcpServer = await startMCP(teardown, { guardSecret: 'mcp-secret' })
+		const wsServer = await startWsMCP(teardown)
+		const httpServer = await startHTTP(teardown, createCalculatorServer())
+		const postHandler = createLegacyPostHandler(createCalculatorServer(), { stream: false })
+		const postReply = await postHandler(
+			new Request('http://localhost/mcp', {
+				method: 'POST',
+				body: JSON.stringify(createJSONRPCRequest({ method: 'ping', id: 1 })),
+			}),
+		)
+		const annotatedReply = await callAnnotated(
+			'route',
+			{ 'Mcp-Param-value': 'ok', 'Mcp-Param-Count': '1' },
+			{ value: 'ok', count: 1 },
+		)
+		const toolReply = await callTool(createCalculatorServer(), 'add', {}, {})
+		const wsClient = createMCPClient({
+			transport: createNodeWebSocketClientTransport({ url: `${wsServer.base}/mcp` }),
+		})
+		await wsClient.connect()
+		const guardDenied = await fetch(`${mcpServer.base}/mcp`, { method: 'POST' })
+		const httpPing = await fetch(`${httpServer.base}/mcp`, {
+			method: 'POST',
+			body: JSON.stringify(createJSONRPCRequest({ method: 'ping', id: 2 })),
+		})
+
+		expect(remote.identity.name).toBe('remote')
+		expect(connected.client.connected).toBe(true)
+		expect(typeof guarded).toBe('function')
+		expect(guardDenied.status).toBe(401)
+		expect(wsClient.connected).toBe(true)
+		expect(httpPing.status).toBe(200)
+		expect(postReply.status).toBe(200)
+		expect(annotatedReply.status).toBe(200)
+		expect(toolReply.status).toBe(200)
+		await connected.client.disconnect()
+		await wsClient.disconnect()
+	})
+
+	it('manages stateful sessions, push triggers, SSE streams, and disconnects', async () => {
+		const endless = await startEndlessStream()
+		const sessionHandle = await startSession(teardown, { push: buildSessionMessage(1) })
+		const init = await postSession(sessionHandle.base, undefined, {
+			jsonrpc: '2.0',
+			id: 1,
+			method: 'initialize',
+			params: { protocolVersion: '2025-11-25' },
+		})
+		const sessionId = init.headers.get(MCP_SESSION_HEADER) ?? ''
+		const stream = await openSessionStream(sessionHandle.base, sessionId)
+		await triggerPush(sessionHandle.base, sessionId)
+		const events = await takeEvents(stream.response, 1)
+		stream.controller.abort()
+		await disconnectHTTP(endless.base, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: '{}',
+		})
+		await waitForCondition('endless request abandoned', () => endless.abandoned === 1)
+		const authMiddleware = authenticateCaller({ id: 'user-1' })
+		const pushMiddleware = pushTrigger(buildSessionMessage(2))
+		const recorder = new SessionStreamRecorder()
+		recorder.write({ data: 'hello' })
+		recorder.comment()
+		await recorder.drain()
+		recorder.end()
+
+		expect(sessionId.length).toBeGreaterThan(0)
+		expect(events.length).toBe(1)
+		expect(endless.abandoned).toBe(1)
+		expect(typeof authMiddleware).toBe('function')
+		expect(typeof pushMiddleware).toBe('function')
+		expect(recorder.writes).toEqual([{ data: 'hello' }])
+		expect(recorder.closed).toBe(true)
+		await endless.stop()
+	})
+
+	it('drives raw HTTP, WebSocket peers, deferred SSE, and duplex streams', async () => {
+		const deferred = Promise.withResolvers<void>()
+		const sse = createDeferredStream(deferred)
+		sse.comment('open')
+		sse.write({ data: 'chunk' })
+		await sse.drain()
+		sse.end()
+		deferred.resolve()
+		await deferred.promise
+
+		const peer = createHTTPServer(async (req, res) => {
+			const rpc = await readHTTPInvocation(req)
+			sendHTTPResponse(res, 200, { jsonrpc: '2.0', id: rpc.id ?? 1, result: {} })
+		})
+		await new Promise<void>((resolveListen) => peer.listen(0, '127.0.0.1', resolveListen))
+		const address = peer.address()
+		const port = isRecord(address) && typeof address['port'] === 'number' ? address['port'] : 0
+		const rpcReply = await fetch(`http://127.0.0.1:${port}/`, {
+			method: 'POST',
+			body: JSON.stringify(createJSONRPCRequest({ id: 9 })),
+		})
+		await rpcReply.text()
+		peer.closeAllConnections()
+		await new Promise<void>((resolveClose) => peer.close(() => resolveClose()))
+
+		const errorPeer = await startErrorPeer()
+		teardown.add(() => errorPeer.stop())
+		const bogusBase = await startBogusAcceptServer(teardown)
+		const holdingPeer = await startHoldingPeer(teardown)
+		const closingBase = await startClosingPeer(teardown)
+		const wsStarted = await startWs(teardown)
+		const [leftDuplex, rightDuplex] = duplexPair()
+		const encoded = encodeFixtureFrame({ ok: true })
+		const decoded = decodeFixtureFrames([
+			{ opcode: WEBSOCKET_OPCODE_TEXT, payload: Buffer.from('{"ok":true}') },
+		])
+		const pass = new PassThrough()
+		const collectedLines = collectFixtureLines(pass)
+		pass.write('line-one\nline-two\n')
+
+		expect(errorPeer.base).toContain('http://127.0.0.1:')
+		expect(bogusBase).toContain('http://127.0.0.1:')
+		expect(holdingPeer.base).toContain('http://127.0.0.1:')
+		expect(closingBase).toContain('http://127.0.0.1:')
+		expect(wsStarted.base).toContain('http://127.0.0.1:')
+		expect(leftDuplex).toBeInstanceOf(DuplexEnd)
+		expect(Buffer.isBuffer(encoded)).toBe(true)
+		expect(decoded).toEqual([{ ok: true }])
+		expect(collectedLines.lines()).toEqual(['line-one', 'line-two'])
+		leftDuplex.destroy()
+		rightDuplex.destroy()
+		pass.destroy()
+	})
+
+	it('covers browser fixture, header carriers, stacks, and CORS handlers', async () => {
+		const fixture = await startBrowserFixture()
+		teardown.add(() => fixture.stop())
+		const stack = await startStack({ legacy: true })
+		teardown.add(() => stack.stop())
+		const httpClient = stack.http()
+		const wsClient = stack.socket()
+		const channelClient = stack.channel()
+		await httpClient.connect()
+		await wsClient.connect()
+		await channelClient.connect()
+		const carrier = createHeaderCarrier({
+			[MCP_PROTOCOL_VERSION_HEADER]: MCP_MODERN_VERSION,
+			[MCP_METHOD_HEADER]: 'tools/list',
+			[MCP_NAME_HEADER]: 'sum',
+		})
+		const echoed = await echoHeaders(
+			new Request('http://localhost/mcp', {
+				method: 'POST',
+				headers: carrier.headers,
+				body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+			}),
+		)
+		const broken = createBrokenResponse()
+		const log = createRecorder<readonly [string]>()
+		const inbound = createInboundRecorder(log)
+		const drained = drainRecorded(log)
+		const wsUpgrade = createRecordingWebSocketHandler(createRemoteServer(), log)
+		const rawUpgrade = createRawWebSocketHandler()
+		const cors = applyBrowserCORS
+		const req = createHeaderRequest({ [MCP_METHOD_HEADER]: 'tools/list' })
+		const registry = createRegistry()
+
+		expect(sumArguments({ left: 4, right: 5 })).toBe(9)
+		expect(() => raiseFault()).toThrow('the tool refused the call')
+		expect(registry.tools().length).toBe(2)
+		expect(httpClient.connected).toBe(true)
+		expect(wsClient.connected).toBe(true)
+		expect(channelClient.connected).toBe(true)
+		expect(echoed.status).toBe(200)
+		expect(broken.status).toBe(500)
+		expect(drained.status).toBe(200)
+		expect(typeof inbound).toBe('function')
+		expect(typeof wsUpgrade).toBe('function')
+		expect(typeof rawUpgrade).toBe('function')
+		expect(typeof cors).toBe('function')
+		expect(req.headers.get(MCP_METHOD_HEADER)).toBe('tools/list')
+	})
+})
+
+describe('stdio, guide, schema, and conformance helpers', () => {
+	const teardown = createTeardown()
+	afterEach(() => teardown.destroy())
+
+	it('drives stdio pairs, spawned transports, evidence, and guide probes', async () => {
+		const { input: stdioInput, output: stdioOutput } = createStdioPair()
+		stdioOutput.write('hello-stdio\n')
+		const readLine = await readStdioLine(stdioOutput)
+		const childCode = await driveStdioChild(createMCPLegacy(createCalculatorServer()), 'legacy')
+		const scratch = createScratch({ prefix: 'setup-server' })
+		teardown.add(() => scratch.destroy())
+		const client = spawnClient()
+		const deaf = spawnDeafClient()
+		const burst = spawnBurstClient()
+		const descendant = spawnDescendantClient()
+		const evidence = spawnEvidenceClient({ code: 0 })
+		const resolvedEvidence = spawnResolvedEvidenceClient()
+		const handled = spawnHandledEvidenceClient(scratch)
+		const stderrChild = spawnDescendantStderrClient(scratch)
+
+		await client.start()
+		const closed = waitForStdioClose(client, 'client closed')
+		await client.close()
+		await closed
+		await evidence.start()
+		await waitForEvidence(evidence, '')
+		const collected = await collectEvidence(evidence)
+		await evidence.close()
+		killDescendant(undefined)
+
+		const stderrFile = join(scratch.path, 'fd.txt')
+		const fd = openSync(stderrFile, 'w+')
+		try {
+			const identity = readDescriptorIdentity(fd)
+			const inheritedReport = await reportThroughInheritingSpawn(fd)
+			expect(identity.length).toBeGreaterThan(0)
+			expect(inheritedReport).toBeDefined()
+		} finally {
+			closeSync(fd)
+		}
+
+		const replacedReport = await reportThroughReplacingSpawn()
+		const transportReport = await reportThroughTransport()
+		const transportEvidence = await readEvidenceThroughTransport()
+		const silentEvidence = await readSilentEvidenceThroughTransport()
+		const spawnReport = await readSpawnReport(
+			spawn(process.execPath, [
+				'-e',
+				'process.stdin.once("data", () => process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:1,result:{ok:true}}) + "\\n"))',
+			]),
+		)
+		const serverReply = await driveStdioServer(
+			createMCPLegacy(createCalculatorServer()),
+			JSON.stringify(createJSONRPCRequest({ method: 'ping', id: 12 })),
+		)
+		const replyOut = new PassThrough()
+		replyOut.write('{"jsonrpc":"2.0","id":1}\n')
+		const parsedReply = await readStdioReply(replyOut)
+		const guideServer = createGuideServer()
+		const guideVersion = await readGuideClientVersion()
+		const listenId = findListenId([createJSONRPCRequest({ method: 'subscriptions/listen', id: 5 })])
+		const guideSub = await readGuideSubscription()
+		const guideProgress = await readGuideProgressClaim()
+		const guideCapacity = await readGuideCapacityRefusal()
+		const guideBurst = await readBurstSubscription()
+		const guideCall = await readGuideBoundCall()
+
+		expect(readLine).toBe('hello-stdio')
+		expect(stdioInput).toBeInstanceOf(PassThrough)
+		expect(childCode).toBe(0)
+		expect(deaf).toBeDefined()
+		expect(burst).toBeDefined()
+		expect(descendant).toBeDefined()
+		expect(resolvedEvidence).toBeDefined()
+		expect(handled).toBeDefined()
+		expect(stderrChild).toBeDefined()
+		expect(Array.isArray(collected)).toBe(true)
+		expect(readReport({ result: { ok: true } })).toEqual({ ok: true })
+		expect(() => readDescendantPid({ jsonrpc: '2.0', id: 1, result: {} })).toThrow(
+			'The descendant report carries no pid',
+		)
+		expect(replacedReport).toBeDefined()
+		expect(transportReport).toBeDefined()
+		expect(typeof transportEvidence).toBe('string')
+		expect(silentEvidence).toBe('')
+		expect(spawnReport).toEqual({ ok: true })
+		expect(isRecord(serverReply)).toBe(true)
+		expect(parsedReply).toEqual({ jsonrpc: '2.0', id: 1 })
+		expect(guideServer.identity.name).toBe('docs')
+		expect(guideVersion).toBe(MCP_MODERN_VERSION)
+		expect(listenId).toBe(5)
+		expect(guideSub.frames.length).toBeGreaterThanOrEqual(0)
+		expect(guideProgress.progress.length).toBeGreaterThan(0)
+		expect(guideCapacity.refusal).toBeDefined()
+		expect(guideBurst.length).toBeGreaterThanOrEqual(0)
+		expect(guideCall.resultType).toBe('complete')
+		replyOut.destroy()
+	}, 30_000)
+
+	it('covers schema readers, conformance formatters, and source scanners', async () => {
+		const source = readProjectSource('src/core/constants.ts')
+		const owners = findLegacyOwners({ 'src/core/MCPLegacy.ts': 'export class MCPLegacy {}' })
+		const digest = readFileDigest('package.json')
+		const schema = readTaskSchema('tests/mirrors/ext-tasks-2026-07-28-schema.json')
+		const row = createTaskSchemaRow('test', 'expected', ['$defs', 'Task'])
+		const projRow = createTaskProjectionRow('test', 'a', 'a')
+		const toolManager = createToolManager()
+		toolManager.add(
+			createTool({
+				name: 'echo',
+				parameters: { type: 'object', properties: { text: { type: 'string' } } },
+				execute: (args) => args,
+			}),
+		)
+		const handle = await startMCP(teardown)
+		const client = createMCPClient({
+			transport: createHTTPClientTransport({ url: `${handle.base}/mcp` }),
+		})
+		await client.connect()
+		const driven = await driveCall(client, { name: 'add', arguments: {} })
+		await executeConformanceDriver(`${handle.base}/mcp`)
+		reportFault('note', new Error('handled'))
+
+		expect(source.length).toBeGreaterThan(0)
+		expect(owners).toEqual(['src/core/MCPLegacy.ts'])
+		expect(digest.length).toBe(64)
+		expect(isRecord(schema)).toBe(true)
+		expect(row.symbol).toBe('test')
+		expect(projRow.symbol).toBe('test')
+		expect(formatConformanceValue('x')).toBe('x')
+		expect(formatConformanceDrift('sym', 'auth', 'val')).toContain('sym drifted')
+		expect(readConformanceDrift('sym', 1, 'auth', 2)).toContain('sym drifted')
+		expect(readSchemaPath({ a: { b: 42 } }, ['a', 'b'])).toBe(42)
+		expect(readTaskRequiredness('taskId')).toBe(true)
+		expect(readTaskVariant(0)).toBeDefined()
+		expect(readCreateTaskResult()).toBeDefined()
+		expect(readCompleteTaskResult('CallToolResult')).toBeDefined()
+		expect(readTaskNotificationShape()).toBeDefined()
+		expect(readTaskNotificationMetadata()).toBeDefined()
+		expect(readTaskSubscription('GetTaskResult')).toBeDefined()
+		expect(readTaskCapability()).toBeDefined()
+		expect(readSchemaValue({ type: 'string' })).toBeDefined()
+		expect(buildSchemaRecord({ properties: { ok: { type: 'boolean' } } })).toEqual({ ok: true })
+		expect(readReceivedSchema(toolManager.tools(), 'other')).toBeDefined()
+		expect(buildCallArguments({ properties: { x: { type: 'integer' } } }, undefined)).toEqual({
+			x: 1,
+		})
+		expect(buildInputResponse({ method: 'roots/list', params: {} })).toEqual({ roots: [] })
+		expect(buildInputResponses({ r: { method: 'roots/list', params: {} } })).toEqual({
+			r: { roots: [] },
+		})
+		expect(readScriptedCalls(undefined)).toBeUndefined()
+		expect(driven.resultType).toBe('complete')
+		await client.disconnect()
+	})
+
+	it('runs executeConformanceClient across scripted conformance client scenarios', async () => {
+		const outcomes = await executeConformanceClient()
+		expect(outcomes.map((outcome) => outcome.name)).toEqual(CONFORMANCE_CLIENT_SCENARIOS)
+	}, 60_000)
+
+	it('drives session lifecycle and server routing matrix probes', async () => {
+		const sessionMatrix = readMCPMatrix('session-lifecycle')
+		const routingMatrix = readMCPMatrix('server-routing')
+		const scenarios = createSessionLifecycleScenarios(sessionMatrix)
+		const cases = createServerRoutingCases()
+		const probe = createSessionLifecycleProbe()
+		const firstCase = cases[0]
+		if (firstCase === undefined) throw new Error('expected at least one server-routing case')
+		const outcome = await evaluateServerRoutingCase(firstCase.subject)
+
+		expect(probe).toBeInstanceOf(SessionLifecycleProbe)
+		await probe.close()
+		await executeScenarios(scenarios, () => createSessionLifecycleProbe())
+		expect(scanMatrixCases(routingMatrix, cases, 'ruled')).toEqual([])
+		expect(outcome).toEqual(firstCase.observed)
 	})
 })

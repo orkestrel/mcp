@@ -840,7 +840,7 @@ describe('bindServer', () => {
 		unbindServer()
 	})
 
-	it('CONTROL — a bare server answers modern-shaped initialize with -32601 over a real duplex pair', async () => {
+	it('answers modern-shaped initialize with -32601 on a bare server over a real duplex pair [control]', async () => {
 		const [serverTransport, clientTransport] = createMemoryTransportPair()
 		const unbindServer = bindServer(createBinderServer(), serverTransport)
 
@@ -908,7 +908,7 @@ describe('bindServer', () => {
 		expect(transport.sent).toEqual([])
 	})
 
-	it('unbind detaches inbound delivery WITHOUT closing the transport', async () => {
+	it('detaches inbound delivery on unbind WITHOUT closing the transport', async () => {
 		const mcp = createBinderServer()
 		const transport = createMemoryTransport()
 		const unbind = bindServer(mcp, transport)
@@ -921,7 +921,7 @@ describe('bindServer', () => {
 		expect(transport.closedCalls).toBe(0)
 	})
 
-	it('a send throw surfaces on server.emitter error, never as an unhandled rejection', async () => {
+	it('surfaces a send throw on server.emitter error, never as an unhandled rejection', async () => {
 		const mcp = createBinderServer()
 		const transport = createMemoryTransport()
 		transport.fail(new Error('boom'))
@@ -936,7 +936,7 @@ describe('bindServer', () => {
 		expect(seen).toEqual([transport.failSend])
 	})
 
-	it('a throwing error listener is swallowed, not rethrown into the binder', async () => {
+	it('swallows a throwing error listener instead of rethrowing into the binder', async () => {
 		const mcp = createBinderServer()
 		const transport = createMemoryTransport()
 		transport.fail(new Error('boom'))
@@ -953,7 +953,7 @@ describe('bindServer', () => {
 		expect(transport.sent).toEqual([])
 	})
 
-	it('closing the transport deactivates the binder (further inbound is ignored)', async () => {
+	it('deactivates the binder when closing the transport so further inbound is ignored', async () => {
 		const mcp = createBinderServer()
 		const transport = createMemoryTransport()
 		bindServer(mcp, transport)
@@ -965,7 +965,7 @@ describe('bindServer', () => {
 		expect(transport.sent).toEqual([])
 	})
 
-	it('rebind after unbind on the SAME transport replies exactly once per request (no double dispatch)', async () => {
+	it('replies once per request on rebind after unbind on the SAME transport (no double dispatch)', async () => {
 		const mcp = createBinderServer()
 		const transport = createMemoryTransport()
 		const unbind = bindServer(mcp, transport)
@@ -1225,7 +1225,22 @@ describe('bindServer — exchange ownership and inbound cancellation', () => {
 		expect(transport.sent).toEqual([JSON.stringify(MCP_HELPER_PROGRESS)])
 	})
 
-	it.each(['unbind→close', 'close→unbind'])('%s ends every in-flight exchange', async (order) => {
+	it.for([
+		{
+			order: 'unbind→close',
+			teardown: async (unbind: () => void, close: () => void | Promise<void>) => {
+				unbind()
+				await close()
+			},
+		},
+		{
+			order: 'close→unbind',
+			teardown: async (unbind: () => void, close: () => void | Promise<void>) => {
+				await close()
+				unbind()
+			},
+		},
+	])('ends every in-flight exchange on $order', async ({ teardown }) => {
 		const mcp = createBinderServer()
 		const ended: string[] = []
 		mcp.methods.add('demo/parked', async (_request, options) => createParkedReply(options, ended))
@@ -1236,13 +1251,7 @@ describe('bindServer — exchange ownership and inbound cancellation', () => {
 		await waitForDelay()
 		expect(ended).toEqual([])
 
-		if (order === 'unbind→close') {
-			unbind()
-			await transport.close()
-		} else {
-			await transport.close()
-			unbind()
-		}
+		await teardown(unbind, () => transport.close())
 		await waitForDelay()
 
 		expect(ended).toEqual(['demo/parked'])
@@ -1349,7 +1358,7 @@ describe('bindServer — exchange ownership and inbound cancellation', () => {
 		expect(seen).toEqual([])
 	})
 
-	it('a cancellation naming a request that is not live is a silent no-op', async () => {
+	it('treats a cancellation naming a request that is not live as a silent no-op', async () => {
 		const mcp = createBinderServer()
 		const transport = createMemoryTransport()
 		bindServer(mcp, transport)
@@ -1442,7 +1451,7 @@ describe('bindClient', () => {
 		expect(transport.sent).toEqual([])
 	})
 
-	it('unbind detaches inbound delivery WITHOUT closing the transport', async () => {
+	it('detaches inbound delivery on unbind WITHOUT closing the transport', async () => {
 		const transport = createMemoryTransport()
 		const mcp = createBoundClient(transport)
 		const unbind = bindClient(mcp, transport)
@@ -1456,7 +1465,7 @@ describe('bindClient', () => {
 		expect(transport.closedCalls).toBe(0)
 	})
 
-	it('closing the transport reaches client.transport.emitter close', async () => {
+	it('propagates transport closure to client.transport.emitter close', async () => {
 		const transport = createMemoryTransport()
 		const mcp = createBoundClient(transport)
 		bindClient(mcp, transport)
@@ -1470,7 +1479,7 @@ describe('bindClient', () => {
 		expect(closed.value).toBe(1)
 	})
 
-	it('rebind after unbind on the SAME transport delivers exactly one message emit per reply', async () => {
+	it('delivers one message emit per reply on rebind after unbind on the SAME transport', async () => {
 		const transport = createMemoryTransport()
 		const mcp = createBoundClient(transport)
 		const unbind = bindClient(mcp, transport)
@@ -1485,7 +1494,7 @@ describe('bindClient', () => {
 		expect(seen).toHaveLength(1)
 	})
 
-	it('a client whose duplex transport was NOT bound stays pending rather than resolving or throwing', async () => {
+	it('keeps a client whose duplex transport was NOT bound pending rather than resolving or throwing', async () => {
 		const transport = createMemoryTransport()
 		const mcp = createBoundClient(transport)
 		// No bindClient(mcp, transport) — the inbound half is never wired.
@@ -1699,7 +1708,7 @@ describe('buildCallOutcome', () => {
 		const attempted = attempt(() => buildCallOutcome('boom', result))
 
 		expect(attempted.success).toBe(false)
-		if (attempted.success) return
+		if (attempted.success) throw new Error('expected buildCallOutcome to fail')
 		expect(attempted.error).toBeInstanceOf(MCPToolError)
 		expect(attempted.error).toBeInstanceOf(Error)
 		expect(isMCPToolError(attempted.error)).toBe(true)
@@ -1715,7 +1724,7 @@ describe('buildCallOutcome', () => {
 			const attempted = attempt(() => buildCallOutcome('boom', result))
 
 			expect(attempted.success).toBe(false)
-			if (attempted.success) return
+			if (attempted.success) throw new Error('expected buildCallOutcome to fail')
 			expect(isMCPToolError(attempted.error)).toBe(true)
 			expect(attempted.error).toMatchObject({ message: "MCP tool 'boom' failed", code: 'TOOL' })
 		}
@@ -1740,7 +1749,7 @@ describe('buildCallOutcome', () => {
 			const attempted = attempt(() => buildCallOutcome('slow', result))
 
 			expect(attempted.success).toBe(false)
-			if (attempted.success) return
+			if (attempted.success) throw new Error('expected buildCallOutcome to fail')
 			expect(attempted.error).toBeInstanceOf(MCPError)
 			expect(isMCPToolError(attempted.error)).toBe(false)
 		}
@@ -1752,7 +1761,7 @@ describe('buildCallOutcome — an answer it cannot read', () => {
 		const attempted = attempt(() => buildCallOutcome('echo', result))
 
 		expect(attempted.success).toBe(false)
-		if (attempted.success) return
+		if (attempted.success) throw new Error('expected buildCallOutcome to fail')
 		expect(isMCPError(attempted.error)).toBe(true)
 		expect(isMCPToolError(attempted.error)).toBe(false)
 	})
@@ -1774,7 +1783,7 @@ describe('buildCallOutcome — a tool failure reads what it can', () => {
 		const attempted = attempt(() => buildCallOutcome('broken', result))
 
 		expect(attempted.success).toBe(false)
-		if (attempted.success) return
+		if (attempted.success) throw new Error('expected buildCallOutcome to fail')
 		expect(isMCPToolError(attempted.error)).toBe(true)
 		expect(attempted.error).toMatchObject({ message })
 	})
@@ -1785,7 +1794,7 @@ describe('buildCallOutcome — a tool failure reads what it can', () => {
 		)
 
 		expect(attempted.success).toBe(false)
-		if (attempted.success) return
+		if (attempted.success) throw new Error('expected buildCallOutcome to fail')
 		expect(isMCPError(attempted.error)).toBe(true)
 	})
 })
@@ -1810,7 +1819,7 @@ describe('buildCallOutcome — structuredContent is a JSON object', () => {
 		const attempted = attempt(() => buildCallOutcome('echo', { structuredContent: 7 }))
 
 		expect(attempted.success).toBe(false)
-		if (attempted.success) return
+		if (attempted.success) throw new Error('expected buildCallOutcome to fail')
 		expect(isMCPError(attempted.error)).toBe(true)
 	})
 
@@ -1875,7 +1884,7 @@ describe('buildCallOutcome — a declared output contract', () => {
 		)
 
 		expect(attempted.success).toBe(false)
-		if (attempted.success) return
+		if (attempted.success) throw new Error('expected buildCallOutcome to fail')
 		expect(isMCPError(attempted.error)).toBe(true)
 	})
 
@@ -1889,7 +1898,7 @@ describe('buildCallOutcome — a declared output contract', () => {
 		)
 
 		expect(attempted.success).toBe(false)
-		if (attempted.success) return
+		if (attempted.success) throw new Error('expected buildCallOutcome to fail')
 		expect(isMCPToolError(attempted.error)).toBe(true)
 	})
 })

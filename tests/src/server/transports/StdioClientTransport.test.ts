@@ -48,11 +48,12 @@ import {
 	waitForStdioClose,
 	waitForEvidence,
 	readDescendantPid,
+	killDescendant,
 	collectEvidence,
 } from '../../../setupServer.js'
 
 describe('StdioClientTransport — EOF shutdown', () => {
-	it('disconnect lets the server record input end and exit without termination', async () => {
+	it('allows the server to record input end and exit without termination on disconnect', async () => {
 		const scratch = createScratch()
 		const transport = new StdioClientTransport({
 			command: process.execPath,
@@ -81,7 +82,7 @@ describe('StdioClientTransport — EOF shutdown', () => {
 		}
 	})
 
-	it('disconnect bounds a server that records input end but refuses to exit', async () => {
+	it('bounds a server that records input end but refuses to exit on disconnect', async () => {
 		const scratch = createScratch()
 		const transport = new StdioClientTransport({
 			command: process.execPath,
@@ -150,7 +151,7 @@ describe('StdioClientTransport — drives a real child process over stdio', () =
 		expect(DEFAULT_MCP_DELIVERY).toBeLessThan(DEFAULT_MCP_REQUEST_TIMEOUT)
 	})
 
-	it('start() spawns the child; a reply line becomes the parsed message event', async () => {
+	it('spawns the child on start and emits a reply line as a parsed message event', async () => {
 		const transport = spawnClient()
 		const messages: JSONRPCMessage[] = []
 		transport.emitter.on('message', (message) => messages.push(message))
@@ -164,7 +165,7 @@ describe('StdioClientTransport — drives a real child process over stdio', () =
 		await transport.close()
 	})
 
-	it('start() is idempotent (a second call does not respawn)', async () => {
+	it('treats start() as idempotent so a second call does not respawn', async () => {
 		const transport = spawnClient()
 		await transport.start()
 		await transport.start()
@@ -199,7 +200,7 @@ describe('StdioClientTransport — drives a real child process over stdio', () =
 		await transport.close()
 	})
 
-	it('send() throws when the transport has not been started', async () => {
+	it('rejects send() when the transport has not been started', async () => {
 		const transport = spawnClient()
 		await expect(transport.send(createJSONRPCRequest())).rejects.toThrow(
 			/^stdio transport is not connected$/,
@@ -274,7 +275,7 @@ describe('StdioClientTransport — drives a real child process over stdio', () =
 		}
 	}, 20_000)
 
-	it('send() stays pending until the line reaches the host, and rejects when it never does', async () => {
+	it('keeps send() pending until the line reaches the host and rejects when it never does', async () => {
 		const transport = spawnDeafClient()
 		await transport.start()
 
@@ -299,7 +300,7 @@ describe('StdioClientTransport — drives a real child process over stdio', () =
 		await expect(write).rejects.toThrow(/^stdio transport could not deliver the message$/)
 	})
 
-	it('close() ends the child and fires the close event (idempotent)', async () => {
+	it('ends the child on close() and fires the close event idempotently', async () => {
 		const transport = spawnClient()
 		const closed = new MCPFixtureCell(0)
 		transport.emitter.on('close', () => (closed.value += 1))
@@ -312,7 +313,7 @@ describe('StdioClientTransport — drives a real child process over stdio', () =
 		expect(closed.value).toBe(1)
 	})
 
-	it('close() settles inside the supervisor drain bound while a descendant retains the child stdout pipe', async () => {
+	it('settles close() inside the supervisor drain bound while a descendant retains stdout', async () => {
 		const transport = spawnDescendantClient()
 		const arrived = new Promise<JSONRPCMessage>((resolve) => {
 			transport.emitter.on('message', resolve)
@@ -337,11 +338,7 @@ describe('StdioClientTransport — drives a real child process over stdio', () =
 			).resolves.toBeUndefined()
 		} finally {
 			await transport.close()
-			if (pid.value !== undefined) {
-				try {
-					process.kill(pid.value)
-				} catch {}
-			}
+			killDescendant(pid.value)
 		}
 	})
 
@@ -388,7 +385,7 @@ describe('StdioClientTransport — drives a real child process over stdio', () =
 		expect(messages).toEqual([{ jsonrpc: '2.0', id: 1, result: { burst: BURST_FIRST } }])
 	})
 
-	it('CONTROL — both framed lines arrive when no listener closes the transport', async () => {
+	it('delivers both framed lines when no listener closes the transport [control]', async () => {
 		const transport = spawnBurstClient()
 		const messages: JSONRPCMessage[] = []
 		transport.emitter.on('message', (message) => messages.push(message))
@@ -478,14 +475,14 @@ describe('StdioClientTransport — drives a real child process over stdio', () =
 		}
 	})
 
-	it('the session is undefined for the stateless v1', async () => {
+	it('exposes an undefined session for stateless v1', async () => {
 		const transport = spawnClient()
 		expect(transport.session).toBeUndefined()
 		await transport.start()
 		await transport.close()
 	})
 
-	it('sequential sends write one line per message, each replied to independently', async () => {
+	it('writes one line per sequential send and receives an independent reply for each', async () => {
 		const transport = spawnClient()
 		const messages: JSONRPCMessage[] = []
 		transport.emitter.on('message', (message) => messages.push(message))
@@ -536,7 +533,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 		await transport.close()
 	})
 
-	it('CONTROL — a started child that has written nothing reads an empty tail, not undefined', async () => {
+	it('reads an empty tail on a started child that wrote nothing rather than undefined [control]', async () => {
 		const transport = spawnEvidenceClient({ wait: true })
 		try {
 			await transport.start()
@@ -556,7 +553,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 		await transport.close()
 	})
 
-	it('CONTROL — a failing child that wrote nothing reads an empty tail, not the sentinel', async () => {
+	it('reads an empty tail on a failing child that wrote nothing rather than the sentinel [control]', async () => {
 		const transport = spawnEvidenceClient({ code: EVIDENCE_CODE })
 		const closed = waitForStdioClose(transport, 'the silent failing child close event')
 		await transport.start()
@@ -566,7 +563,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 		await transport.close()
 	})
 
-	it("close() on a live child retains that child's tail", async () => {
+	it("retains a live child's tail on close()", async () => {
 		const transport = spawnEvidenceClient({ payload: EVIDENCE_SENTINEL, wait: true })
 		await transport.start()
 		await transport.send(createJSONRPCRequest({ method: 'write', id: 1 }))
@@ -626,7 +623,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 		30_000,
 	)
 
-	it('CONTROL — a transport closed without ever starting reads undefined, not an empty tail', async () => {
+	it('reads undefined for a transport closed without ever starting rather than an empty tail [control]', async () => {
 		const transport = spawnEvidenceClient({ payload: EVIDENCE_SENTINEL, wait: true })
 		await transport.close()
 
@@ -660,7 +657,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 		expect(transport.evidence).toBe(EVIDENCE_SENTINEL)
 	})
 
-	it("start() clears the previous child's retained tail", async () => {
+	it("clears the previous child's retained tail on start()", async () => {
 		const transport = spawnEvidenceClient({ payload: EVIDENCE_SENTINEL, wait: true })
 		try {
 			await transport.start()
@@ -684,7 +681,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 		}
 	})
 
-	it('CONTROL — without that second start() the previous tail stays readable', async () => {
+	it('keeps the previous tail readable without a second start() [control]', async () => {
 		const transport = spawnEvidenceClient({ payload: EVIDENCE_SENTINEL, wait: true })
 		await transport.start()
 		await transport.send(createJSONRPCRequest({ method: 'write', id: 1 }))
@@ -730,7 +727,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 		}
 	}, 30_000)
 
-	it('CONTROL — a natural exit lets a listener clear that tail before the later listeners read', async () => {
+	it('lets a listener clear that tail on a natural exit before later listeners read [control]', async () => {
 		const transport = spawnEvidenceClient({ payload: EVIDENCE_SENTINEL, code: EVIDENCE_CODE })
 		const early = new MCPFixtureCell<string | undefined>(undefined)
 		const late = new MCPFixtureCell<string | undefined>(undefined)
@@ -805,14 +802,14 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 			// empty live tail here instead.
 			expect(captured.value).toContain(DESCENDANT_EARLY)
 		} finally {
-			if (restarting.value !== undefined) await restarting.value
+			await (restarting.value ?? Promise.resolve())
 			await transport.close()
-			if (pid.value !== undefined && isRunning(pid.value)) process.kill(pid.value)
+			killDescendant(pid.value)
 			await destroyScratch(scratch)
 		}
 	}, 30_000)
 
-	it('CONTROL — a restart the same exit close listener began still opens inside that emit', async () => {
+	it('opens a restart inside the emit when an exit close listener begins it [control]', async () => {
 		const scratch = createScratch()
 		const transport = spawnDescendantStderrClient(scratch)
 		const arrived = new Promise<JSONRPCMessage>((resolve) => {
@@ -852,9 +849,9 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 			expect(early.value).toContain(DESCENDANT_EARLY)
 			expect(late.value).toBe('')
 		} finally {
-			if (restarting.value !== undefined) await restarting.value
+			await (restarting.value ?? Promise.resolve())
 			await transport.close()
-			if (pid.value !== undefined && isRunning(pid.value)) process.kill(pid.value)
+			killDescendant(pid.value)
 			await destroyScratch(scratch)
 		}
 	}, 30_000)
@@ -905,7 +902,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 			await requireValue(joining.value)
 			await requireValue(restarting.value)
 			await transport.close()
-			if (pid.value !== undefined && isRunning(pid.value)) process.kill(pid.value)
+			killDescendant(pid.value)
 			await destroyScratch(scratch)
 		}
 	}, 30_000)
@@ -950,7 +947,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 			expect(ends.value).toBe(2)
 		} finally {
 			await transport.close()
-			if (pid.value !== undefined && isRunning(pid.value)) process.kill(pid.value)
+			killDescendant(pid.value)
 			await destroyScratch(scratch)
 		}
 	}, 30_000)
@@ -995,7 +992,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 		}
 	}, 30_000)
 
-	it('CONTROL — the same replacement opened after that close resolved reads the same empty tail', async () => {
+	it('reads the same empty tail when the replacement opens after close resolved [control]', async () => {
 		const scratch = createScratch()
 		const inherited = requireValue(process.env['PATH'])
 		const transport = spawnResolvedEvidenceClient()
@@ -1104,7 +1101,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 		}
 	})
 
-	it('CONTROL — a resolvable command that writes stderr yields a non-empty tail', async () => {
+	it('yields a non-empty tail for a resolvable command that writes stderr [control]', async () => {
 		const transport = spawnEvidenceClient({ payload: EVIDENCE_SENTINEL })
 		const closed = waitForStdioClose(transport, 'the resolvable child close event')
 		await transport.start()
@@ -1160,12 +1157,12 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 			expect(closes.value).toBe(1)
 		} finally {
 			await transport.close()
-			if (pid.value !== undefined && isRunning(pid.value)) process.kill(pid.value)
+			killDescendant(pid.value)
 			await destroyScratch(scratch)
 		}
 	}, 30_000)
 
-	it('CONTROL — the same late exit with no replacement leaves the captured tail in place', async () => {
+	it('leaves the captured tail in place on the same late exit with no replacement [control]', async () => {
 		const scratch = createScratch()
 		const transport = spawnDescendantStderrClient(scratch)
 		const arrived = new Promise<JSONRPCMessage>((resolve) => {
@@ -1197,7 +1194,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 			expect(await collectEvidence(transport)).toEqual([captured])
 		} finally {
 			await transport.close()
-			if (pid.value !== undefined && isRunning(pid.value)) process.kill(pid.value)
+			killDescendant(pid.value)
 			await destroyScratch(scratch)
 		}
 	}, 30_000)
@@ -1238,7 +1235,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 			expect(transport.evidence).not.toContain(DESCENDANT_LATE)
 		} finally {
 			await transport.close()
-			if (pid.value !== undefined && isRunning(pid.value)) process.kill(pid.value)
+			killDescendant(pid.value)
 			await destroyScratch(scratch)
 		}
 	}, 30_000)
@@ -1272,12 +1269,12 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 			expect(transport.evidence).toContain(DESCENDANT_EARLY)
 		} finally {
 			await transport.close()
-			if (pid.value !== undefined && isRunning(pid.value)) process.kill(pid.value)
+			killDescendant(pid.value)
 			await destroyScratch(scratch)
 		}
 	}, 30_000)
 
-	it('CONTROL — a child whose own streams close reports no such notice', async () => {
+	it('reports no notice when a child closes its own streams [control]', async () => {
 		const transport = spawnEvidenceClient({ payload: EVIDENCE_SENTINEL, wait: true })
 		const errors: unknown[] = []
 		transport.emitter.on('error', (error) => errors.push(error))

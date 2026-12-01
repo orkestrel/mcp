@@ -30,7 +30,7 @@ describe('MCPSession — id', () => {
 })
 
 describe('MCPSession — push appends to the folded log with monotone ids', () => {
-	it('push returns a fresh base36 id each call (strictly increasing)', () => {
+	it('returns a fresh base36 id on each push (strictly increasing)', () => {
 		const session = new MCPSession('s')
 		const ids = [buildSessionMessage(1), buildSessionMessage(2), buildSessionMessage(3)].map((m) =>
 			session.push(m),
@@ -39,7 +39,7 @@ describe('MCPSession — push appends to the folded log with monotone ids', () =
 		expect(ids).toEqual(['1', '2', '3'])
 	})
 
-	it('a push with NO attached stream is still logged (replayable later)', () => {
+	it('logs a push with NO attached stream so it stays replayable later', () => {
 		const session = new MCPSession('s')
 		const first = session.push(buildSessionMessage(1))
 		session.push(buildSessionMessage(2))
@@ -49,7 +49,7 @@ describe('MCPSession — push appends to the folded log with monotone ids', () =
 })
 
 describe('MCPSession — push fans out to attached streams', () => {
-	it('push writes the message to an attached stream as an id-tagged SSE event', () => {
+	it('writes the message to an attached stream as an id-tagged SSE event', () => {
 		const session = new MCPSession('s')
 		const stream = new SessionStreamRecorder()
 		session.attach(stream)
@@ -62,7 +62,7 @@ describe('MCPSession — push fans out to attached streams', () => {
 		expect(event?.id).toBe(id)
 	})
 
-	it('push fans out to EVERY attached stream (the same id reaches both)', () => {
+	it('fans out to EVERY attached stream with the same id', () => {
 		const session = new MCPSession('s')
 		const a = new SessionStreamRecorder()
 		const b = new SessionStreamRecorder()
@@ -74,7 +74,7 @@ describe('MCPSession — push fans out to attached streams', () => {
 		expect(a.writes[0]?.id).toBe(b.writes[0]?.id)
 	})
 
-	it('a detached stream stops receiving pushes (but the message is still logged)', () => {
+	it('stops delivering pushes to a detached stream while still logging the message', () => {
 		const session = new MCPSession('s')
 		const stream = new SessionStreamRecorder()
 		session.attach(stream)
@@ -88,7 +88,7 @@ describe('MCPSession — push fans out to attached streams', () => {
 })
 
 describe('MCPSession — replay returns the strictly-after entries in order', () => {
-	it('replay(afterId) returns every entry after it, in append order', () => {
+	it('returns every entry after afterId in append order', () => {
 		const session = new MCPSession('s')
 		const first = session.push(buildSessionMessage(1))
 		session.push(buildSessionMessage(2))
@@ -102,14 +102,14 @@ describe('MCPSession — replay returns the strictly-after entries in order', ()
 		expect(replayed.every((entry) => typeof entry.id === 'string')).toBe(true)
 	})
 
-	it('replay(lastId) returns nothing when no entry follows the last id', () => {
+	it('returns nothing from replay(lastId) when no entry follows the last id', () => {
 		const session = new MCPSession('s')
 		session.push(buildSessionMessage(1))
 		const last = session.push(buildSessionMessage(2))
 		expect(session.replay(last)).toEqual([])
 	})
 
-	it('replay of an UNKNOWN / never-seen id returns nothing (the spec-sane resume)', () => {
+	it('returns nothing on replay of an UNKNOWN / never-seen id (the spec-sane resume)', () => {
 		// A cursor that names no retained entry → replay nothing (never re-deliver un-lost events).
 		const session = new MCPSession('s')
 		session.push(buildSessionMessage(1))
@@ -131,7 +131,7 @@ describe('MCPSession — capacity eviction (oldest dropped past the bound)', () 
 		expect(survivors.map((entry) => entry.message)).toEqual([buildSessionMessage(3)])
 	})
 
-	it('an evicted-cursor replay yields nothing even though newer entries are retained', () => {
+	it('yields nothing on an evicted-cursor replay even though newer entries are retained', () => {
 		// capacity 2: push 4 → only #3,#4 survive. Resuming from the EVICTED #1 must replay NOTHING
 		// (the cursor fell off the back), not the surviving tail — else a far-behind client would be
 		// handed events out of its own sequence context.
@@ -145,7 +145,7 @@ describe('MCPSession — capacity eviction (oldest dropped past the bound)', () 
 })
 
 describe('MCPSession — lazy TTL eviction (injected clock)', () => {
-	it('an entry older than the ttl is evicted on the next push', () => {
+	it('evicts an entry older than the ttl on the next push', () => {
 		// ttl = 1000ms. Push at t=0; at t=1000 (>= ttl idle) the first is stale and is swept on the
 		// next push, leaving only the fresh one — so replay from the stale id finds nothing.
 		const clock = createManualClock()
@@ -156,7 +156,7 @@ describe('MCPSession — lazy TTL eviction (injected clock)', () => {
 		expect(session.replay(stale)).toEqual([])
 	})
 
-	it('replay sweeps stale entries first, so an expired entry is never replayed', () => {
+	it('sweeps stale entries first on replay, so an expired entry is never replayed', () => {
 		const clock = createManualClock()
 		const session = new MCPSession('s', { ttl: 1_000, clock: clock.now })
 		const first = session.push(buildSessionMessage(1))
@@ -166,7 +166,7 @@ describe('MCPSession — lazy TTL eviction (injected clock)', () => {
 		expect(session.replay(first)).toEqual([])
 	})
 
-	it('an entry within the ttl window is retained', () => {
+	it('retains an entry within the ttl window', () => {
 		const clock = createManualClock()
 		const session = new MCPSession('s', { ttl: 1_000, clock: clock.now })
 		const first = session.push(buildSessionMessage(1))
@@ -176,7 +176,7 @@ describe('MCPSession — lazy TTL eviction (injected clock)', () => {
 		expect(session.replay(first).map((entry) => entry.message)).toEqual([buildSessionMessage(2)])
 	})
 
-	it('with ttl disabled (0) an entry never ages out, however far the clock advances', () => {
+	it('never ages out an entry when ttl is disabled (0), however far the clock advances', () => {
 		const clock = createManualClock()
 		const session = new MCPSession('s', { ttl: 0, clock: clock.now })
 		const first = session.push(buildSessionMessage(1))
@@ -185,7 +185,7 @@ describe('MCPSession — lazy TTL eviction (injected clock)', () => {
 		expect(session.replay(first).map((entry) => entry.message)).toEqual([buildSessionMessage(2)])
 	})
 
-	it('an unset clock leaves the sweep on the host clock rather than a frozen instant', async () => {
+	it('leaves the sweep on the host clock rather than a frozen instant when clock is unset', async () => {
 		// The default is `Date.now`, so a live session's log ages against real time. A ttl of one
 		// millisecond and a real elapsed wait is the smallest reading that distinguishes a wired
 		// default from a clock stuck at construction.
@@ -198,7 +198,7 @@ describe('MCPSession — lazy TTL eviction (injected clock)', () => {
 })
 
 describe('MCPSession — push return id round-trips with the fanned-out event', () => {
-	it('the id push returns equals the attached stream event id and is replayable', () => {
+	it('matches the attached stream event id and stays replayable', () => {
 		const session = new MCPSession('s')
 		const stream = new SessionStreamRecorder()
 		session.attach(stream)
@@ -215,7 +215,7 @@ describe('MCPSession — push return id round-trips with the fanned-out event', 
 
 // A tiny compile-time guard that `MCPSessionEvent` is the unit `replay` yields (the kept type).
 describe('MCPSession — replay entries carry id + message + timestamp', () => {
-	it('each replayed entry exposes its id, message, and timestamp', () => {
+	it('exposes id, message, and timestamp on each replayed entry', () => {
 		const clock = createManualClock(1_000)
 		const session = new MCPSession('s', { clock: clock.now })
 		const first = session.push(buildSessionMessage(1))

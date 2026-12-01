@@ -52,7 +52,6 @@ import {
 // is pinned in tests/src/core/MCPClient.test.ts.
 
 const teardown = createTeardown()
-afterEach(() => teardown.destroy())
 
 // A real MCPServer over a real ToolManager: an `add` tool (a fixed structured value),
 // a `greet` tool (a plain string), and a `boom` tool that throws (→ an `isError` result).
@@ -64,7 +63,8 @@ afterEach(() => teardown.destroy())
 // dependency) — enough to prove the transport composes auth IN FRONT rather than
 // baking it in.
 describe('HTTPClientTransport — JSON reply path (streaming: false)', () => {
-	it('connect → tools() → call() round-trips over a plain JSON body', async () => {
+	afterEach(() => teardown.destroy())
+	it('round-trips connect, tools(), and call() over a plain JSON body', async () => {
 		const { client } = await connectClient(teardown, { stream: false })
 
 		expect(client.connected).toBe(true)
@@ -81,14 +81,15 @@ describe('HTTPClientTransport — JSON reply path (streaming: false)', () => {
 		expect(await client.call('greet', {})).toEqual({ resultType: 'complete', value: 'hi' })
 	})
 
-	it('a remote tool failure throws locally', async () => {
+	it('throws locally when a remote tool fails', async () => {
 		const { client } = await connectClient(teardown, { stream: false })
 		await expect(client.call('boom', {})).rejects.toThrow('remote kaboom')
 	})
 })
 
 describe('HTTPClientTransport — SSE reply path (streaming: true)', () => {
-	it('connect → tools() → call() round-trips over a decoded SSE data: event', async () => {
+	afterEach(() => teardown.destroy())
+	it('round-trips connect, tools(), and call() over a decoded SSE data: event', async () => {
 		// The server `Accept`s the transport's `text/event-stream` and frames each reply as a
 		// Streamable-HTTP SSE event; the transport decodes it through the core SSEParser. The
 		// JSON-RPC envelope — and thus the client's behavior — is identical to the JSON path.
@@ -101,13 +102,14 @@ describe('HTTPClientTransport — SSE reply path (streaming: true)', () => {
 		expect(await client.call('add', { a: 10, b: 1 })).toEqual({ resultType: 'complete', value: 11 })
 	})
 
-	it('a remote tool failure throws locally over the SSE path too', async () => {
+	it('throws locally when a remote tool fails over the SSE path too', async () => {
 		const { client } = await connectClient(teardown, { stream: true })
 		await expect(client.call('boom', {})).rejects.toThrow('remote kaboom')
 	})
 })
 
 describe('HTTPClientTransport — policy composes in front', () => {
+	afterEach(() => teardown.destroy())
 	it('carries a bearer through headers to reach a guarded server', async () => {
 		// The transport's `headers` thread an Authorization bearer; the guard mounted IN FRONT
 		// of the MCP route passes it, so the whole handshake + call round-trips.
@@ -139,6 +141,7 @@ describe('HTTPClientTransport — policy composes in front', () => {
 })
 
 describe('HTTPClientTransport — lifecycle', () => {
+	afterEach(() => teardown.destroy())
 	it('rejects a non-success JSON body that is not a JSON-RPC message', async () => {
 		const transport = createHTTPClientTransport({
 			url: 'http://localhost/mcp',
@@ -386,7 +389,7 @@ describe('HTTPClientTransport — lifecycle', () => {
 		expect(protocols).toEqual([null, null])
 	})
 
-	it('close() clears the captured protocol — a new request carries no header', async () => {
+	it('clears the captured protocol on close so a new request carries no header', async () => {
 		const dispatcher = createDispatcher<unknown>()
 		dispatcher.add(createMCPRoutes(createMCPLegacy(createRemoteServer()), { stream: false }))
 		const server = createServer<unknown>({ dispatcher, state: () => undefined })
@@ -419,7 +422,8 @@ describe('HTTPClientTransport — lifecycle', () => {
 // response body it is reading — an SSE reply the server never ends holds both open forever,
 // and nothing else in the client can reach them.
 describe('HTTPClientTransport — close releases the request it has in flight', () => {
-	it('close() aborts a pending send and the server sees the request abandoned', async () => {
+	afterEach(() => teardown.destroy())
+	it('aborts a pending send on close and the server sees the request abandoned', async () => {
 		const peer = await startEndlessStream()
 		teardown.add(() => peer.stop())
 		const transport = new HTTPClientTransport({ url: `${peer.base}/mcp` })
@@ -439,7 +443,7 @@ describe('HTTPClientTransport — close releases the request it has in flight', 
 		await vi.waitFor(() => expect(peer.abandoned).toBe(1))
 	})
 
-	it('a send issued after a start following close still reaches the server', async () => {
+	it('delivers a send issued after a start following close to the server', async () => {
 		const dispatcher = createDispatcher<unknown>()
 		dispatcher.add(createMCPRoutes(createMCPLegacy(createRemoteServer()), { stream: false }))
 		const handle = await startServer(createServer<unknown>({ dispatcher, state: () => undefined }))
@@ -457,6 +461,7 @@ describe('HTTPClientTransport — close releases the request it has in flight', 
 })
 
 describe('HTTPClientTransport — close is idempotent', () => {
+	afterEach(() => teardown.destroy())
 	it('emits close once however many times it is called', async () => {
 		const transport = new HTTPClientTransport({ url: 'http://127.0.0.1:1/mcp' })
 		const closed = new MCPFixtureCell(0)
@@ -477,6 +482,7 @@ describe('HTTPClientTransport — close is idempotent', () => {
 // The class's own rows live beside it in tests/src/core/transports/HTTPClientTransport.test.ts.
 
 describe('HTTPClientTransport — the x-mcp-header contract', () => {
+	afterEach(() => teardown.destroy())
 	it('excludes an invalidly annotated tool from the tools/list result it delivers', async () => {
 		const messages: JSONRPCMessage[] = []
 		const faults: unknown[] = []

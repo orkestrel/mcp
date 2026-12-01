@@ -29,7 +29,6 @@ import {
 // at the unit level in WebSocketServerTransport.test.ts (the same MCPMessageTransportInterface).
 
 const teardown = createTeardown()
-afterEach(() => teardown.destroy())
 
 // Teardown runs newest-first because a client is acquired after the server it connects to and must
 // close before that server stops. An upgraded WebSocket is detached from the connection set that
@@ -39,7 +38,8 @@ afterEach(() => teardown.destroy())
 // Stand up a server exposing the stub-tool MCPServer over WebSocket (the spine upgrade seam) on
 // an ephemeral port. `path` defaults to /mcp; pass a custom one to exercise the path option.
 describe('NodeWebSocketClientTransport — drive a remote MCP server over WebSocket frames', () => {
-	it('connect → tools() → call(add): a value round-trips over real frames (ws:// url)', async () => {
+	afterEach(() => teardown.destroy())
+	it('round-trips connect, tools(), and call(add) over real frames (ws:// url)', async () => {
 		const handle = await startWs(teardown)
 		// `handle.base` is http://… — use a ws:// url to prove the scheme conversion path.
 		const url = `${handle.base.replace('http://', 'ws://')}/mcp`
@@ -68,7 +68,7 @@ describe('NodeWebSocketClientTransport — drive a remote MCP server over WebSoc
 		await client.disconnect()
 	})
 
-	it('a remote erroring tool throws locally (isError → throw)', async () => {
+	it('throws locally when a remote tool returns an error (isError -> throw)', async () => {
 		const handle = await startWs(teardown)
 		const client = createMCPClient({
 			transport: createNodeWebSocketClientTransport({ url: `${handle.base}/mcp` }),
@@ -78,7 +78,7 @@ describe('NodeWebSocketClientTransport — drive a remote MCP server over WebSoc
 		await client.disconnect()
 	})
 
-	it('connect() rejects when the server declines the upgrade (wrong path)', async () => {
+	it('rejects connect() when the server declines the upgrade (wrong path)', async () => {
 		// The server claims only /mcp; a transport pointed at /nope gets its upgrade declined +
 		// the socket destroyed, so the client handshake (start, run by connect) rejects.
 		const handle = await startWs(teardown)
@@ -101,7 +101,7 @@ describe('NodeWebSocketClientTransport — drive a remote MCP server over WebSoc
 		await client.disconnect()
 	})
 
-	it('the transport session is undefined for the stateless v1', async () => {
+	it('exposes an undefined transport session for stateless v1', async () => {
 		const handle = await startWs(teardown)
 		const transport = createNodeWebSocketClientTransport({ url: `${handle.base}/mcp` })
 		const client = createMCPClient({ transport })
@@ -118,7 +118,7 @@ describe('NodeWebSocketClientTransport — drive a remote MCP server over WebSoc
 	// the transport. The observable is the peer's own tally — an upgraded socket nobody owns is
 	// never closed by anyone, so it stays open forever, and that is exactly what an orphan is.
 
-	it('two concurrent start()s bind one socket and orphan none', async () => {
+	it('binds one socket and orphans none across two concurrent start() calls', async () => {
 		// The handshake is held open, so both upgrades are genuinely in flight at the same time
 		// and both `start()` calls have already passed the `#socket === undefined` guard.
 		const peer = await startUpgradeServer({ delay: 25 })
@@ -138,7 +138,7 @@ describe('NodeWebSocketClientTransport — drive a remote MCP server over WebSoc
 	// The control, from OUTSIDE the population the row above covers: a SINGLE `start()`, which
 	// must still install exactly one live socket. An instrument that only ever races two starts
 	// cannot tell "re-asked correctly" from "never installs anything".
-	it('a single start() still installs one live socket', async () => {
+	it('installs one live socket on a single start()', async () => {
 		const peer = await startUpgradeServer()
 		teardown.add(() => peer.stop())
 		const transport = createNodeWebSocketClientTransport({ url: `${peer.base}/mcp` })
@@ -196,7 +196,7 @@ describe('NodeWebSocketClientTransport — drive a remote MCP server over WebSoc
 		await transport.close()
 	})
 
-	it('a socket that is never restarted still fires close exactly once', async () => {
+	it('fires close once on a socket that is never restarted', async () => {
 		const handle = await startWs(teardown)
 		const transport = createNodeWebSocketClientTransport({ url: `${handle.base}/mcp` })
 		const closed = new MCPFixtureCell(0)
@@ -209,7 +209,7 @@ describe('NodeWebSocketClientTransport — drive a remote MCP server over WebSoc
 		expect(closed.value).toBe(1)
 	})
 
-	it('close() during a suspended start() leaves no bound socket and re-emits nothing', async () => {
+	it('leaves no bound socket and re-emits nothing when close runs during a suspended start', async () => {
 		// The peer appends one well-formed JSON-RPC text frame to the handshake, so a socket the
 		// transport BOUND re-emits it on `message`; one it never bound cannot.
 		const peer = await startUpgradeServer({
@@ -272,7 +272,8 @@ describe('NodeWebSocketClientTransport — drive a remote MCP server over WebSoc
 // server-to-client direction, RFC 6455 §5.3), which is how a frame still on the wire when a
 // client closes is reproduced deterministically.
 describe('NodeWebSocketClientTransport — close releases what the connect acquired', () => {
-	it('close() during a pending upgrade cancels the request instead of waiting for the peer', async () => {
+	afterEach(() => teardown.destroy())
+	it('cancels the request during a pending upgrade on close instead of waiting for the peer', async () => {
 		// The peer holds the handshake for 400ms, so an upgrade this transport cannot cancel
 		// leaves `start()` suspended for the peer's whole delay.
 		const peer = await startUpgradeServer({ delay: 400 })
@@ -368,7 +369,7 @@ describe('NodeWebSocketClientTransport — close releases what the connect acqui
 		await transport.close()
 	})
 
-	it('close() releases the socket subscriptions — a later frame emits nothing', async () => {
+	it('releases the socket subscriptions on close so a later frame emits nothing', async () => {
 		const peer = await startHoldingPeer(teardown)
 		const transport = createNodeWebSocketClientTransport({ url: `${peer.base}/mcp` })
 		const messages: JSONRPCMessage[] = []

@@ -70,7 +70,7 @@ describe('Tasks schema authority pins', () => {
 		).toBeUndefined()
 	})
 
-	it.each(TASK_SCHEMA_ID_ROWS)('$symbol matches the Tasks schema', (row) => {
+	it.each(TASK_SCHEMA_ID_ROWS)('matches the Tasks schema for $symbol', (row) => {
 		expect(
 			readConformanceDrift(row.symbol, row.expected, 'Tasks schema', row.model),
 		).toBeUndefined()
@@ -78,19 +78,19 @@ describe('Tasks schema authority pins', () => {
 })
 
 describe('Tasks schema task conformance', () => {
-	it.each(TASK_SCHEMA_TASK_ROWS)('$symbol matches the Tasks schema', (row) => {
+	it.each(TASK_SCHEMA_TASK_ROWS)('matches the Tasks schema for $symbol', (row) => {
 		expect(
 			readConformanceDrift(row.symbol, row.expected, 'Tasks schema', row.model),
 		).toBeUndefined()
 	})
 
-	it.each(TASK_SCHEMA_STATUS_ROWS)('$symbol matches the Tasks schema', (row) => {
+	it.each(TASK_SCHEMA_STATUS_ROWS)('matches the Tasks schema for $symbol', (row) => {
 		expect(
 			readConformanceDrift(row.symbol, row.expected, 'Tasks schema', row.model),
 		).toBeUndefined()
 	})
 
-	it.each(TASK_SCHEMA_DETAIL_ROWS)('$symbol matches the Tasks schema', (row) => {
+	it.each(TASK_SCHEMA_DETAIL_ROWS)('matches the Tasks schema for $symbol', (row) => {
 		expect(
 			readConformanceDrift(row.symbol, row.expected, 'Tasks schema', row.model),
 		).toBeUndefined()
@@ -98,13 +98,13 @@ describe('Tasks schema task conformance', () => {
 })
 
 describe('Tasks schema result conformance', () => {
-	it.each(TASK_SCHEMA_CREATE_ROWS)('$symbol matches the Tasks schema', (row) => {
+	it.each(TASK_SCHEMA_CREATE_ROWS)('matches the Tasks schema for $symbol', (row) => {
 		expect(
 			readConformanceDrift(row.symbol, row.expected, 'Tasks schema', row.model),
 		).toBeUndefined()
 	})
 
-	it.each(TASK_SCHEMA_RESULT_ROWS)('$symbol matches the Tasks schema', (row) => {
+	it.each(TASK_SCHEMA_RESULT_ROWS)('matches the Tasks schema for $symbol', (row) => {
 		expect(
 			readConformanceDrift(row.symbol, row.expected, 'Tasks schema', row.model),
 		).toBeUndefined()
@@ -112,13 +112,13 @@ describe('Tasks schema result conformance', () => {
 })
 
 describe('Tasks schema notification conformance', () => {
-	it.each(TASK_SCHEMA_NOTIFICATION_ROWS)('$symbol matches the Tasks schema', (row) => {
+	it.each(TASK_SCHEMA_NOTIFICATION_ROWS)('matches the Tasks schema for $symbol', (row) => {
 		expect(
 			readConformanceDrift(row.symbol, row.expected, 'Tasks schema', row.model),
 		).toBeUndefined()
 	})
 
-	it.each(TASK_SCHEMA_SUBSCRIPTION_ROWS)('$symbol matches the Tasks schema', (row) => {
+	it.each(TASK_SCHEMA_SUBSCRIPTION_ROWS)('matches the Tasks schema for $symbol', (row) => {
 		expect(
 			readConformanceDrift(row.symbol, row.expected, 'Tasks schema', row.model),
 		).toBeUndefined()
@@ -126,13 +126,13 @@ describe('Tasks schema notification conformance', () => {
 })
 
 describe('Tasks schema capability and method conformance', () => {
-	it.each(TASK_SCHEMA_CAPABILITY_ROWS)('$symbol matches the Tasks schema', (row) => {
+	it.each(TASK_SCHEMA_CAPABILITY_ROWS)('matches the Tasks schema for $symbol', (row) => {
 		expect(
 			readConformanceDrift(row.symbol, row.expected, 'Tasks schema', row.model),
 		).toBeUndefined()
 	})
 
-	it.each(TASK_SCHEMA_METHOD_ROWS)('$symbol matches the Tasks schema', (row) => {
+	it.each(TASK_SCHEMA_METHOD_ROWS)('matches the Tasks schema for $symbol', (row) => {
 		expect(
 			readConformanceDrift(row.symbol, row.expected, 'Tasks schema', row.model),
 		).toBeUndefined()

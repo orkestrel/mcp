@@ -71,143 +71,146 @@ import { createJSONRPCRequest, postJSON } from './setup.js'
  */
 
 const teardown = createTeardown()
-afterEach(() => teardown.destroy())
 
-describe('a core server mounted on the server face and driven by a core client', () => {
-	it('carries a list, a computed call, and a tool failure over a real HTTP socket', async () => {
-		const stack = await startStack()
-		teardown.add(() => stack.stop())
-		const client = stack.http()
+describe('integration composition', () => {
+	afterEach(() => teardown.destroy())
 
-		await client.connect()
-		expect(client.connected).toBe(true)
+	describe('a core server mounted on the server face and driven by a core client', () => {
+		it('carries a list, a computed call, and a tool failure over a real HTTP socket', async () => {
+			const stack = await startStack()
+			teardown.add(() => stack.stop())
+			const client = stack.http()
 
-		// The registry's own tools, as local `ToolInterface`s: the server renamed `parameters`
-		// to `inputSchema` on the way out and the client renamed it back on the way in, so the
-		// schema surviving the round trip is a fact about the pair rather than about either half.
-		const tools = await client.tools()
-		expect(tools.map((tool) => tool.name)).toEqual(['sum', 'explode'])
-		expect(tools.find((tool) => tool.name === 'sum')?.parameters).toEqual(SUM_SCHEMA)
+			await client.connect()
+			expect(client.connected).toBe(true)
 
-		// 5 is computed by the registry's tool from arguments that crossed the wire, so neither
-		// end could have produced this answer alone.
-		expect(await client.call('sum', { left: 2, right: 3 })).toEqual({
-			resultType: 'complete',
-			value: 5,
+			// The registry's own tools, as local `ToolInterface`s: the server renamed `parameters`
+			// to `inputSchema` on the way out and the client renamed it back on the way in, so the
+			// schema surviving the round trip is a fact about the pair rather than about either half.
+			const tools = await client.tools()
+			expect(tools.map((tool) => tool.name)).toEqual(['sum', 'explode'])
+			expect(tools.find((tool) => tool.name === 'sum')?.parameters).toEqual(SUM_SCHEMA)
+
+			// 5 is computed by the registry's tool from arguments that crossed the wire, so neither
+			// end could have produced this answer alone.
+			expect(await client.call('sum', { left: 2, right: 3 })).toEqual({
+				resultType: 'complete',
+				value: 5,
+			})
+
+			// A tool throw is an in-band `isError` result on the wire and a local throw here.
+			await expect(client.call('explode', {})).rejects.toThrow(FAULT_MESSAGE)
+
+			await client.disconnect()
+			expect(client.connected).toBe(false)
 		})
-
-		// A tool throw is an in-band `isError` result on the wire and a local throw here.
-		await expect(client.call('explode', {})).rejects.toThrow(FAULT_MESSAGE)
-
-		await client.disconnect()
-		expect(client.connected).toBe(false)
 	})
-})
 
-describe('one core server, one live registry, every carrier', () => {
-	it('serves a tool registered after every client connected, over HTTP, WebSocket, and a MessagePort', async () => {
-		const stack = await startStack()
-		teardown.add(() => stack.stop())
-		const http = stack.http()
-		const socket = stack.socket()
-		// The browser face inside a Node project: a real `MessageChannel`, the same transport
-		// class the page and worker builds use, binding the same server to the same core client.
-		const channel = stack.channel()
+	describe('one core server, one live registry, every carrier', () => {
+		it('serves a tool registered after every client connected, over HTTP, WebSocket, and a MessagePort', async () => {
+			const stack = await startStack()
+			teardown.add(() => stack.stop())
+			const http = stack.http()
+			const socket = stack.socket()
+			// The browser face inside a Node project: a real `MessageChannel`, the same transport
+			// class the page and worker builds use, binding the same server to the same core client.
+			const channel = stack.channel()
 
-		await http.connect()
-		await socket.connect()
-		await channel.connect()
+			await http.connect()
+			await socket.connect()
+			await channel.connect()
 
-		// Registered AFTER every handshake: a carrier holding a snapshot of the registry
-		// would answer the rows below with the pre-connect list and the wrong value.
-		stack.tools.add(createTool({ name: 'late', execute: () => 'registered late' }))
+			// Registered AFTER every handshake: a carrier holding a snapshot of the registry
+			// would answer the rows below with the pre-connect list and the wrong value.
+			stack.tools.add(createTool({ name: 'late', execute: () => 'registered late' }))
 
-		expect([
-			(await http.tools()).map((tool) => tool.name),
-			(await socket.tools()).map((tool) => tool.name),
-			(await channel.tools()).map((tool) => tool.name),
-		]).toEqual([
-			['sum', 'explode', 'late'],
-			['sum', 'explode', 'late'],
-			['sum', 'explode', 'late'],
-		])
+			expect([
+				(await http.tools()).map((tool) => tool.name),
+				(await socket.tools()).map((tool) => tool.name),
+				(await channel.tools()).map((tool) => tool.name),
+			]).toEqual([
+				['sum', 'explode', 'late'],
+				['sum', 'explode', 'late'],
+				['sum', 'explode', 'late'],
+			])
 
-		const answer = { resultType: 'complete', value: 'registered late' }
-		expect([
-			await http.call('late', {}),
-			await socket.call('late', {}),
-			await channel.call('late', {}),
-		]).toEqual([answer, answer, answer])
+			const answer = { resultType: 'complete', value: 'registered late' }
+			expect([
+				await http.call('late', {}),
+				await socket.call('late', {}),
+				await channel.call('late', {}),
+			]).toEqual([answer, answer, answer])
 
-		await http.disconnect()
-		await socket.disconnect()
-		await channel.disconnect()
-	})
-})
-
-describe('the remote tools of a composed server, run by a local tool manager', () => {
-	it('executes a remote tool through a local ToolManager and isolates its failure', async () => {
-		const stack = await startStack()
-		teardown.add(() => stack.stop())
-		const client = stack.http()
-		await client.connect()
-
-		// The agent loop the package exists for: the remote registry's tools, added to a LOCAL
-		// manager, run through that manager as if they were local — across a real socket.
-		const agent = createToolManager()
-		agent.add(await client.tools())
-		expect(agent.tools().map((tool) => tool.name)).toEqual(['sum', 'explode'])
-
-		expect(
-			await agent.execute({ id: 'call-1', name: 'sum', arguments: { left: 20, right: 22 } }),
-		).toEqual({ id: 'call-1', name: 'sum', success: true, value: 42 })
-
-		// The remote throw travels the wire as `isError`, becomes a local throw in the wrapped
-		// tool, and the local manager isolates THAT exactly as it isolates a local one.
-		expect(await agent.execute({ id: 'call-2', name: 'explode', arguments: {} })).toEqual({
-			id: 'call-2',
-			name: 'explode',
-			success: false,
-			error: FAULT_MESSAGE,
+			await http.disconnect()
+			await socket.disconnect()
+			await channel.disconnect()
 		})
-
-		await client.disconnect()
 	})
-})
 
-describe('one deployment, one registry, both wire eras', () => {
-	it('answers a dated handshake statefully and a modern client on the same endpoint', async () => {
-		const stack = await startStack({ legacy: true })
-		teardown.add(() => stack.stop())
-		const legacy = stack.http(MCP_FALLBACK_VERSION)
-		const modern = stack.http()
+	describe('the remote tools of a composed server, run by a local tool manager', () => {
+		it('executes a remote tool through a local ToolManager and isolates its failure', async () => {
+			const stack = await startStack()
+			teardown.add(() => stack.stop())
+			const client = stack.http()
+			await client.connect()
 
-		await legacy.connect()
-		await modern.connect()
+			// The agent loop the package exists for: the remote registry's tools, added to a LOCAL
+			// manager, run through that manager as if they were local — across a real socket.
+			const agent = createToolManager()
+			agent.add(await client.tools())
+			expect(agent.tools().map((tool) => tool.name)).toEqual(['sum', 'explode'])
 
-		// Era is the shape of the wire and one endpoint answers each: the adapter used the dated
-		// handshake while each client retained the modern consumer-visible revision.
-		expect([legacy.version, modern.version]).toEqual([MCP_MODERN_VERSION, MCP_MODERN_VERSION])
+			expect(
+				await agent.execute({ id: 'call-1', name: 'sum', arguments: { left: 20, right: 22 } }),
+			).toEqual({ id: 'call-1', name: 'sum', success: true, value: 42 })
 
-		// One registry underneath both eras.
-		expect([
-			await legacy.call('sum', { left: 1, right: 1 }),
-			await modern.call('sum', { left: 1, right: 1 }),
-		]).toEqual([
-			{ resultType: 'complete', value: 2 },
-			{ resultType: 'complete', value: 2 },
-		])
+			// The remote throw travels the wire as `isError`, becomes a local throw in the wrapped
+			// tool, and the local manager isolates THAT exactly as it isolates a local one.
+			expect(await agent.execute({ id: 'call-2', name: 'explode', arguments: {} })).toEqual({
+				id: 'call-2',
+				name: 'explode',
+				success: false,
+				error: FAULT_MESSAGE,
+			})
 
-		// The session layer really is in front of both calls above, and only the dated era is
-		// subject to it: the same dated request posted raw — without the minted id the legacy
-		// transport captured and echoes back — is refused.
-		const refused = await postJSON(
-			stack.base,
-			createJSONRPCRequest({ method: 'tools/list', id: 7 }),
-		)
-		expect(refused.status).toBe(404)
+			await client.disconnect()
+		})
+	})
 
-		await legacy.disconnect()
-		await modern.disconnect()
+	describe('one deployment, one registry, both wire eras', () => {
+		it('answers a dated handshake statefully and a modern client on the same endpoint', async () => {
+			const stack = await startStack({ legacy: true })
+			teardown.add(() => stack.stop())
+			const legacy = stack.http(MCP_FALLBACK_VERSION)
+			const modern = stack.http()
+
+			await legacy.connect()
+			await modern.connect()
+
+			// Era is the shape of the wire and one endpoint answers each: the adapter used the dated
+			// handshake while each client retained the modern consumer-visible revision.
+			expect([legacy.version, modern.version]).toEqual([MCP_MODERN_VERSION, MCP_MODERN_VERSION])
+
+			// One registry underneath both eras.
+			expect([
+				await legacy.call('sum', { left: 1, right: 1 }),
+				await modern.call('sum', { left: 1, right: 1 }),
+			]).toEqual([
+				{ resultType: 'complete', value: 2 },
+				{ resultType: 'complete', value: 2 },
+			])
+
+			// The session layer really is in front of both calls above, and only the dated era is
+			// subject to it: the same dated request posted raw — without the minted id the legacy
+			// transport captured and echoes back — is refused.
+			const refused = await postJSON(
+				stack.base,
+				createJSONRPCRequest({ method: 'tools/list', id: 7 }),
+			)
+			expect(refused.status).toBe(404)
+
+			await legacy.disconnect()
+			await modern.disconnect()
+		})
 	})
 })

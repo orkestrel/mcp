@@ -13,7 +13,7 @@ import { MCPFixtureCell } from '../../../setup.js'
 // tests/src/browser/factories.test.ts.
 
 describe('MessagePortTransport — the port contract over a real MessageChannel', () => {
-	it('a non-string postMessage payload is ignored — no crash, no reply', async () => {
+	it('ignores a non-string postMessage payload without crashing or replying', async () => {
 		const { port1, port2 } = new MessageChannel()
 		const transport = new MessagePortTransport({ port: port1 })
 		const received: string[] = []
@@ -24,7 +24,7 @@ describe('MessagePortTransport — the port contract over a real MessageChannel'
 		await vi.waitFor(() => expect(received).toEqual(['sentinel']))
 	})
 
-	it('a string postMessage payload IS delivered to the registered listen handler', async () => {
+	it('delivers a string postMessage payload to the registered listen handler', async () => {
 		const { port1, port2 } = new MessageChannel()
 		const transport = new MessagePortTransport({ port: port1 })
 		const received: string[] = []
@@ -34,7 +34,7 @@ describe('MessagePortTransport — the port contract over a real MessageChannel'
 		await vi.waitFor(() => expect(received).toEqual(['a plain string message']))
 	})
 
-	it('close() closes the port — a subsequent postMessage from the peer is undelivered', async () => {
+	it('closes the port so a subsequent postMessage from the peer stays undelivered', async () => {
 		const { port1, port2 } = new MessageChannel()
 		const transport = new MessagePortTransport({ port: port1 })
 		const received: string[] = []
@@ -47,7 +47,7 @@ describe('MessagePortTransport — the port contract over a real MessageChannel'
 		expect(received).toEqual([])
 	})
 
-	it('close detaches its port listeners and clears registered callbacks', () => {
+	it('detaches port listeners and clears registered callbacks on close', () => {
 		const { port1 } = new MessageChannel()
 		const transport = new MessagePortTransport({ port: port1 })
 		const received: string[] = []
@@ -59,7 +59,7 @@ describe('MessagePortTransport — the port contract over a real MessageChannel'
 		expect(received).toEqual([])
 	})
 
-	it('close() fires the registered closed handler exactly once, even called twice', () => {
+	it('fires the registered closed handler once even when close runs twice', () => {
 		const { port1 } = new MessageChannel()
 		const transport = new MessagePortTransport({ port: port1 })
 		const closedCalls = new MCPFixtureCell(0)
@@ -73,7 +73,7 @@ describe('MessagePortTransport — the port contract over a real MessageChannel'
 		expect(closedCalls.value).toBe(1)
 	})
 
-	it('listen/closed are single-handler-replace — a second registration replaces, never adds', async () => {
+	it('replaces an earlier listen handler on a second registration instead of adding', async () => {
 		const { port1, port2 } = new MessageChannel()
 		const transport = new MessagePortTransport({ port: port1 })
 		const first: string[] = []
@@ -86,7 +86,7 @@ describe('MessagePortTransport — the port contract over a real MessageChannel'
 		expect(first).toEqual([])
 	})
 
-	it('a messageerror event does not close the transport — later well-formed messages still arrive', async () => {
+	it('survives a messageerror event and delivers later well-formed messages', async () => {
 		const { port1, port2 } = new MessageChannel()
 		const transport = new MessagePortTransport({ port: port1 })
 		const received: string[] = []

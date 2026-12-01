@@ -18,7 +18,24 @@ import { buildJSONRPCResult } from '@orkestrel/jsonrpc'
 import { describe, expect, inject, it } from 'vitest'
 import { createMessagePortTransport } from '@src/browser'
 import { createRecorder } from '@orkestrel/test'
-import { createScopeCarrier, drainRecorded, recordPort } from './setupBrowser.js'
+import {
+	buildScopeDiscoveryReply,
+	createCalculatorTools,
+	createCyclicTools,
+	createDescribedTools,
+	createParkedRegistration,
+	createParkedTool,
+	createScopeCarrier,
+	createScopeDouble,
+	drainRecorded,
+	installModelContext,
+	ModelContextRegistry,
+	readOne,
+	recordPort,
+	ToolActivatedEvent,
+	ToolCancelEvent,
+	traceRegistrations,
+} from './setupBrowser.js'
 import { createJSONRPCRequest, postJSON, waitForSettlement } from './setup.js'
 
 describe('createScopeCarrier', () => {
@@ -105,5 +122,118 @@ describe('drainRecorded', () => {
 		// decode refuses rather than a frame that never arrived.
 		expect(await drainRecorded(base)).toEqual([request])
 		expect(await drainRecorded(base)).toEqual([])
+	})
+})
+
+describe('browser setup fixtures', () => {
+	it('parks tool execution until the context signal aborts', async () => {
+		const parked = createParkedTool('park')
+		const controller = new AbortController()
+		const run = parked.tool.execute({}, { signal: controller.signal })
+
+		await parked.entered
+		controller.abort('stop')
+		await parked.aborted
+		await expect(run).resolves.toBeUndefined()
+	})
+
+	it('parks registration execution until the host options signal aborts', async () => {
+		const parked = createParkedRegistration('foreign-park')
+		const controller = new AbortController()
+		const run = Promise.resolve(parked.tool.execute({}, { signal: controller.signal }))
+
+		await parked.entered
+		controller.abort('cancel')
+		await parked.aborted
+		await expect(run).resolves.toBeUndefined()
+	})
+
+	it('builds described, cyclic, and arithmetic tool managers', async () => {
+		const described = createDescribedTools(42)
+		const describedTool = readOne(described.tools(), 'described tool')
+		const cyclic = createCyclicTools()
+		const cyclicTool = readOne(cyclic.tools(), 'cyclic tool')
+		const calculator = createCalculatorTools()
+		const addTool = readOne(calculator.tools(), 'calculator tool')
+
+		expect(describedTool.name).toBe('add')
+		expect(await describedTool.execute({}, { signal: new AbortController().signal })).toBe(42)
+		expect(cyclicTool.name).toBe('cyclic')
+		expect(() => JSON.stringify(cyclicTool.parameters)).toThrow(/circular/i)
+		expect(await addTool.execute({ x: 3, y: 4 }, { signal: new AbortController().signal })).toBe(7)
+		expect(() => readOne([], 'empty tool')).toThrow('Expected one empty tool, read none')
+		expect(() => readOne(['a', 'b'], 'duplicate tool')).toThrow(
+			'Expected one duplicate tool, read 2',
+		)
+	})
+
+	it('installs and drives ModelContextRegistry and WebMCP event classes', async () => {
+		const doc = document.implementation.createHTMLDocument('fixture')
+		const fixture = installModelContext(doc)
+		const trace = traceRegistrations(fixture)
+		const changed = createRecorder<[Event]>()
+		const activated = createRecorder<[Event]>()
+		const cancelled = createRecorder<[Event]>()
+		const parked = createParkedRegistration('hold')
+		const releaseSuspend = fixture.suspend()
+		const controller = new AbortController()
+
+		expect(fixture.registry).toBeInstanceOf(ModelContextRegistry)
+		fixture.registry.ontoolactivated = activated.handler
+		fixture.registry.ontoolcancel = cancelled.handler
+		fixture.registry.ontoolchange = changed.handler
+		fixture.registry.ontoolchange = null
+		const pendingRegister = fixture.registry.registerTool(parked.tool)
+		expect(fixture.holding()).toBe(1)
+		releaseSuspend()
+		await pendingRegister
+		expect(fixture.holding()).toBe(0)
+		expect(trace.calls).toEqual([[['hold']]])
+		expect(fixture.registrations().length).toBe(1)
+
+		const tools = await fixture.registry.getTools()
+		const executing = fixture.registry.executeTool(
+			readOne(tools, 'tool'),
+			{},
+			{ signal: controller.signal },
+		)
+		await parked.entered
+		controller.abort(new Error('aborted'))
+		await expect(executing).rejects.toThrow('aborted')
+		expect(activated.calls[0]?.[0]).toBeInstanceOf(ToolActivatedEvent)
+		expect(cancelled.calls[0]?.[0]).toBeInstanceOf(ToolCancelEvent)
+
+		const releaseRefusal = fixture.refuse('blocked')
+		await expect(
+			fixture.registry.registerTool({
+				name: 'blocked',
+				description: 'Blocked tool',
+				execute: async () => 1,
+			}),
+		).rejects.toThrow("The registry refused to register 'blocked'")
+		releaseRefusal()
+		expect(fixture.listeners().length).toBeGreaterThan(0)
+		fixture.registry.ontoolactivated = null
+		fixture.registry.ontoolcancel = null
+	})
+
+	it('simulates worker scope messaging and discovery replies', () => {
+		const double = createScopeDouble()
+		const received = createRecorder<[MessageEvent]>()
+		const channel = new MessageChannel()
+		const reply = buildScopeDiscoveryReply(9)
+
+		double.scope.addEventListener('message', received.handler)
+		expect(double.listenerCount).toBe(1)
+		double.dispatch({ data: { ping: true }, ports: [channel.port1] })
+		double.scope.postMessage(reply)
+		double.scope.removeEventListener('message', received.handler)
+
+		expect(received.calls.length).toBe(1)
+		expect(double.sent).toEqual([reply])
+		expect(double.listenerCount).toBe(0)
+		expect(reply.id).toBe(9)
+		channel.port1.close()
+		channel.port2.close()
 	})
 })

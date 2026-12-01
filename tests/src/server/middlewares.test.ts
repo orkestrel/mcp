@@ -63,12 +63,25 @@ import {
 // The consumer TState this suite threads through the spine — extends MCPSessionState so
 // createMCPSession can set `context.state.session`.
 const teardown = createTeardown()
-afterEach(() => teardown.destroy())
 
 describe('handshake HTTP session acceptance', () => {
-	it.each(['session', 'stateless'])(
-		'handshake pending answers a sessionless %s ping before initialize',
-		async (composition) => {
+	afterEach(() => teardown.destroy())
+	it.for([
+		{
+			composition: 'session',
+			withSession: true,
+			applySession: (server: ReturnType<typeof createServer<MCPSessionState>>) => {
+				server.use(createMCPSession())
+			},
+		},
+		{
+			composition: 'stateless',
+			withSession: false,
+			applySession: () => {},
+		},
+	])(
+		'answers a sessionless $composition ping before initialize during pending handshake',
+		async ({ withSession, applySession }) => {
 			const readiness = Promise.withResolvers<void>()
 			const entered = Promise.withResolvers<void>()
 			const calls = new MCPFixtureCell(0)
@@ -86,7 +99,7 @@ describe('handshake HTTP session acceptance', () => {
 			const dispatcher = createDispatcher<MCPSessionState>()
 			dispatcher.add(createMCPRoutes<MCPSessionState>(createMCPLegacy(mcp)))
 			const server = createServer<MCPSessionState>({ dispatcher, state: () => ({}) })
-			if (composition === 'session') server.use(createMCPSession())
+			applySession(server)
 			server.use((input, context, next) => {
 				observations.push(context.state)
 				protocols.push(input.headers.get(MCP_PROTOCOL_VERSION_HEADER))
@@ -113,12 +126,12 @@ describe('handshake HTTP session acceptance', () => {
 			expect(await initialized.json()).toMatchObject({
 				result: { protocolVersion: '2025-11-25' },
 			})
-			expect(initialized.headers.has(MCP_SESSION_HEADER)).toBe(composition === 'session')
+			expect(initialized.headers.has(MCP_SESSION_HEADER)).toBe(withSession)
 		},
 	)
 
 	it.each(['application/json', 'application/json, text/event-stream'])(
-		'handshake refusal stores no session and success mints one for %s',
+		'stores no session on handshake refusal and mints one on success for %s',
 		async (accept) => {
 			const refused = new MCPFixtureCell(true)
 			const candidate = new MCPFixtureCell<string | undefined>(undefined)
@@ -176,7 +189,7 @@ describe('handshake HTTP session acceptance', () => {
 		},
 	)
 
-	it('handshake omitted still mints a session for an SSE initialize result', async () => {
+	it('mints a session for an SSE initialize result even when handshake is omitted', async () => {
 		const handle = await startSession(teardown)
 		const response = await postJSON(handle.base, createJSONRPCRequest(), {
 			headers: { accept: 'application/json, text/event-stream' },
@@ -198,7 +211,8 @@ describe('handshake HTTP session acceptance', () => {
 // supplied message to its resumable GET stream — then short-circuit 202. The real shape of a
 // request handler pushing a server-initiated message (no test-only seam).
 describe('createMCPSession — mint / validate / DELETE', () => {
-	it('initialize mints a session id, returned in the mcp-session-id response header', async () => {
+	afterEach(() => teardown.destroy())
+	it('mints a session id on initialize and returns it in the mcp-session-id header', async () => {
 		const handle = await startSession(teardown)
 		const response = await postJSON(
 			handle.base,
@@ -213,7 +227,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		expect((await response.json()).result.protocolVersion).toBe('2025-06-18')
 	})
 
-	it('a tools/list echoing the minted id succeeds', async () => {
+	it('accepts tools/list echoing the minted id', async () => {
 		const handle = await startSession(teardown)
 		const init = await postJSON(
 			handle.base,
@@ -232,7 +246,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		expect(body.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['add', 'boom'])
 	})
 
-	it('a post-initialize request with the pinned protocol-version header succeeds', async () => {
+	it('accepts a post-initialize request with the pinned protocol-version header', async () => {
 		const handle = await startSession(teardown)
 		const init = await postJSON(handle.base, createJSONRPCRequest())
 		const id = init.headers.get(MCP_SESSION_HEADER)
@@ -269,7 +283,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		expect(await response.json()).toEqual({ jsonrpc: '2.0', id: 9, result: {} })
 	})
 
-	it('a live session rejects a different supported protocol-version header', async () => {
+	it('rejects a different supported protocol-version header on a live session', async () => {
 		const handle = await startSession(teardown)
 		const init = await postJSON(
 			handle.base,
@@ -295,7 +309,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		})
 	})
 
-	it('a live session rejects a mismatched notification with a null id', async () => {
+	it('rejects a mismatched notification with a null id on a live session', async () => {
 		const handle = await startSession(teardown)
 		const init = await postJSON(
 			handle.base,
@@ -321,7 +335,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		})
 	})
 
-	it('a post-initialize request with an unsupported protocol-version header is rejected', async () => {
+	it('rejects a post-initialize request with an unsupported protocol-version header', async () => {
 		const handle = await startSession(teardown)
 		const init = await postJSON(handle.base, createJSONRPCRequest())
 		const id = init.headers.get(MCP_SESSION_HEADER)
@@ -344,7 +358,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		})
 	})
 
-	it('does not retain or return a session for a rejected initialize request', async () => {
+	it('retains and returns no session for a rejected initialize request', async () => {
 		const handle = await startSession(teardown)
 		const response = await postJSON(handle.base, createJSONRPCRequest(), {
 			headers: { [MCP_PROTOCOL_VERSION_HEADER]: '2099-01-01' },
@@ -355,7 +369,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		expect(response.headers.get(MCP_SESSION_HEADER)).toBeNull()
 	})
 
-	it('a non-initialize POST with NO session id → 404 + a JSON-RPC error body', async () => {
+	it('returns 404 with a JSON-RPC error body on a non-initialize POST with NO session id', async () => {
 		const handle = await startSession(teardown)
 		const response = await postSession(
 			handle.base,
@@ -370,7 +384,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		})
 	})
 
-	it('a non-initialize POST with an UNKNOWN session id → 404 + a JSON-RPC error body', async () => {
+	it('returns 404 with a JSON-RPC error body on a non-initialize POST with an UNKNOWN session id', async () => {
 		const handle = await startSession(teardown)
 		const response = await postSession(
 			handle.base,
@@ -381,7 +395,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		expect((await response.json()).error.message).toBe('Session not found')
 	})
 
-	it('an initialize POST does NOT require a session header (it mints, never validates)', async () => {
+	it('requires NO session header on an initialize POST (it mints, never validates)', async () => {
 		// Even with the session middleware on, the FIRST request (initialize) carries no id and must
 		// succeed — otherwise a client could never bootstrap. It mints, returning the new id.
 		const handle = await startSession(teardown)
@@ -457,7 +471,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		expect(seen).toEqual([caller])
 	})
 
-	it('a malformed body on a VALID session still gets the route -32700 (not pre-empted)', async () => {
+	it('still returns the route -32700 for a malformed body on a VALID session (not pre-empted)', async () => {
 		const handle = await startSession(teardown)
 		// Mint a session first; a malformed body carrying that VALID id resolves the session (the
 		// generic valid-session branch wins BEFORE the mint predicate awaits the body), so the
@@ -504,7 +518,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		})
 	})
 
-	it('a session POST reaches the route as the one server-built Request, with the pinned protocol header set on it and the body unscrubbed', async () => {
+	it('forwards a session POST as the one server-built Request with the pinned protocol header and unscrubbed body', async () => {
 		const dispatcher = createDispatcher<MCPSessionState>()
 		dispatcher.add(createMCPRoutes<MCPSessionState>(createMCPLegacy(createCalculatorServer())))
 		const server = createServer<MCPSessionState>({ dispatcher, state: () => ({}) })
@@ -547,7 +561,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		expect(bodies[1]).toBe(text)
 	})
 
-	it('DELETE {path} with the id → 204, and the session is then gone (a later echo → 404)', async () => {
+	it('returns 204 on DELETE {path} with the id and removes the session (a later echo returns 404)', async () => {
 		const handle = await startSession(teardown)
 		const init = await postJSON(handle.base, createJSONRPCRequest())
 		const id = init.headers.get(MCP_SESSION_HEADER)
@@ -569,7 +583,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		expect(after.status).toBe(404)
 	})
 
-	it('DELETE with an unknown / missing id → 404 (no session to end)', async () => {
+	it('returns 404 on DELETE with an unknown or missing id (no session to end)', async () => {
 		const handle = await startSession(teardown)
 		const missing = await fetch(`${handle.base}/mcp`, { method: 'DELETE' })
 		expect(missing.status).toBe(404)
@@ -661,7 +675,7 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 		expect(outcome.session).toBeUndefined()
 	})
 
-	it('a request to ANOTHER path passes straight through (the middleware owns only its path)', async () => {
+	it('passes a request to ANOTHER path straight through (the middleware owns only its path)', async () => {
 		// The session middleware owns `/mcp`; a POST to a different path is not session-gated. With no
 		// route registered there, the spine 404s it — proving the middleware did not short-circuit /
 		// 404 it as an unknown session.
@@ -690,13 +704,14 @@ describe('createMCPSession — mint / validate / DELETE', () => {
 // Open the resumable GET-SSE stream for `id` and return the live `Response` + abort `controller`.
 // Sends the session header + optional resume cursor.
 describe('createMCPSession — resumable GET-SSE push channel', () => {
-	it('an in-request push ARRIVES on the open stream, decoded + carrying an id', async () => {
+	afterEach(() => teardown.destroy())
+	it('delivers an in-request push on the open stream, decoded and carrying an id', async () => {
 		const pushed = createJSONRPCRequest({ method: 'notifications/message', id: 'srv-1' })
 		const handle = await startSession(teardown, { push: pushed })
 		const init = await postJSON(handle.base, createJSONRPCRequest())
 		const id = init.headers.get(MCP_SESSION_HEADER)
 		expect(id).not.toBeNull()
-		if (id === null) return
+		if (id === null) throw new Error('expected mcp-session-id header')
 
 		// Open the GET stream (the middleware attaches it synchronously before the head flushes).
 		const { response, controller } = await openSessionStream(handle.base, id)
@@ -716,13 +731,13 @@ describe('createMCPSession — resumable GET-SSE push channel', () => {
 		expect(events[0]?.id).toBeDefined()
 	})
 
-	it('a reconnect with Last-Event-ID REPLAYS the missed events in order', async () => {
+	it('replays missed events in order on a reconnect with Last-Event-ID', async () => {
 		const pushed = createJSONRPCRequest({ method: 'notifications/message', id: 'srv' })
 		const handle = await startSession(teardown, { push: pushed })
 		const init = await postJSON(handle.base, createJSONRPCRequest())
 		const id = init.headers.get(MCP_SESSION_HEADER)
 		expect(id).not.toBeNull()
-		if (id === null) return
+		if (id === null) throw new Error('expected mcp-session-id header')
 
 		// First connection: trigger THREE pushes and read all three (capturing their ids).
 		const first = await openSessionStream(handle.base, id)
@@ -751,7 +766,7 @@ describe('createMCPSession — resumable GET-SSE push channel', () => {
 		const init = await postJSON(handle.base, createJSONRPCRequest())
 		const id = init.headers.get(MCP_SESSION_HEADER)
 		expect(id).not.toBeNull()
-		if (id === null) return
+		if (id === null) throw new Error('expected mcp-session-id header')
 
 		const first = await openSessionStream(handle.base, id)
 		await triggerPush(handle.base, id)
@@ -784,7 +799,7 @@ describe('createMCPSession — resumable GET-SSE push channel', () => {
 		const init = await postJSON(handle.base, createJSONRPCRequest())
 		const id = init.headers.get(MCP_SESSION_HEADER)
 		expect(id).not.toBeNull()
-		if (id === null) return
+		if (id === null) throw new Error('expected mcp-session-id header')
 
 		const first = await openSessionStream(handle.base, id)
 		await triggerPush(handle.base, id)
@@ -801,7 +816,7 @@ describe('createMCPSession — resumable GET-SSE push channel', () => {
 		expect(received[0]?.id).toBe(seen[1]?.id)
 	})
 
-	it('GET with a MISSING session id → 404 + a JSON-RPC error body', async () => {
+	it('returns 404 with a JSON-RPC error body on GET with a MISSING session id', async () => {
 		const handle = await startSession(teardown)
 		const response = await fetch(`${handle.base}/mcp`, { headers: { accept: 'text/event-stream' } })
 		expect(response.status).toBe(404)
@@ -812,7 +827,7 @@ describe('createMCPSession — resumable GET-SSE push channel', () => {
 		})
 	})
 
-	it('GET with an UNKNOWN session id → 404', async () => {
+	it('returns 404 on GET with an UNKNOWN session id', async () => {
 		const handle = await startSession(teardown)
 		const response = await fetch(`${handle.base}/mcp`, {
 			headers: { accept: 'text/event-stream', [MCP_SESSION_HEADER]: 'never-minted' },
@@ -823,7 +838,8 @@ describe('createMCPSession — resumable GET-SSE push channel', () => {
 })
 
 describe('createMCPSession — lazy session TTL eviction', () => {
-	it('a session idle past the ttl reads as absent (a later echo → 404)', async () => {
+	afterEach(() => teardown.destroy())
+	it('treats a session idle past the ttl as absent (a later echo returns 404)', async () => {
 		// A 50ms TTL driven by the INJECTED manual clock (`MCPSessionMiddlewareOptions.clock`): mint at t=0,
 		// advance PAST the ttl without touching the session, and a subsequent echo finds it evicted
 		// (dropped lazily on the next access — no background timer). Manual time — no real wait, no
@@ -842,7 +858,7 @@ describe('createMCPSession — lazy session TTL eviction', () => {
 		expect(after.status).toBe(404)
 	})
 
-	it('an actively-used session stays alive past the original idle window (touch on access)', async () => {
+	it('keeps an actively-used session alive past the original idle window (touch on access)', async () => {
 		// TTL 80ms on the manual clock. Mint at t=0, echo at t=50 (touches → the idle window
 		// restarts), echo again at t=100 (only 50ms since the touch) → still live. Touch-on-access
 		// keeps an active session young — explicit instants, zero real waits.
@@ -879,11 +895,12 @@ describe('createMCPSession — lazy session TTL eviction', () => {
 // already expired by the time it is stored.
 
 describe('createMCPSession — `touched` is the instant of the last access', () => {
+	afterEach(() => teardown.destroy())
 	// The MINT path. `createMCPSession` stamps `touched` when it mints, suspends across
 	// the whole `initialize` round trip, then inserts that PRE-suspension instant. A handshake
 	// that takes longer than the ttl is therefore inserted ALREADY EXPIRED, and the very next
 	// request for the id the server advertised is swept before it is resolved → 404.
-	it('a session whose initialize round trip outlasts the ttl is live for the id it advertised', async () => {
+	it('keeps a session live for the id it advertised when initialize outlasts the ttl', async () => {
 		const clock = createManualClock()
 		const handle = await startSession(teardown, {
 			ttl: 50,
@@ -907,7 +924,7 @@ describe('createMCPSession — `touched` is the instant of the last access', () 
 	// own proof: a session that is used CONTINUOUSLY, by requests each of which outlasts the ttl,
 	// must never expire. Its `touched` is re-read after each suspension or every long request
 	// leaves the session one sweep away from death.
-	it('a continuously-used session survives requests that each outlast the ttl', async () => {
+	it('keeps a continuously-used session alive across requests that each outlast the ttl', async () => {
 		const clock = createManualClock()
 		const handle = await startSession(teardown, {
 			ttl: 50,
@@ -941,7 +958,7 @@ describe('createMCPSession — `touched` is the instant of the last access', () 
 	// handler that computes nothing and returns no body. A fix that re-stamped only where it
 	// happened to be looking — the result path, the `response.ok` branch, a request carrying an
 	// `id` — passes both rows and fails here.
-	it('a 202 notification re-stamps `touched` even though it answers no request', async () => {
+	it('re-stamps touched on a 202 notification even though it answers no request', async () => {
 		const clock = createManualClock()
 		const handle = await startSession(teardown, {
 			ttl: 50,
@@ -999,7 +1016,7 @@ describe('createMCPSession — `touched` is the instant of the last access', () 
 	// consults the store again, because a `DELETE` that lands while a POST is parked downstream
 	// has ended the session, and a blind re-stamp would put it back. The same defect class as
 	// the WebSocket transport's, at a second door.
-	it('a DELETE that lands during a suspended POST is not undone by the write-back', async () => {
+	it('prevents write-back from undoing a DELETE that lands during a suspended POST', async () => {
 		const handle = await startSession(teardown, { hold: 60 })
 		const init = await postJSON(handle.base, createJSONRPCRequest())
 		const id = init.headers.get(MCP_SESSION_HEADER)
@@ -1047,7 +1064,8 @@ describe('createMCPSession — `touched` is the instant of the last access', () 
 })
 
 describe('MCPClient over a server with createMCPSession — the client echoes the session', () => {
-	it('connect → tools/list → tools/call all pass session validation end to end', async () => {
+	afterEach(() => teardown.destroy())
+	it('passes session validation end to end across connect, tools/list, and tools/call', async () => {
 		// A real stateful server (createMCPSession + createMCPRoutes); the HTTP client transport
 		// captures the `mcp-session-id` from the initialize response and ECHOES it on every later
 		// request — so the client clears the 404 session gate without any caller wiring. If the echo

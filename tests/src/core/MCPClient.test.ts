@@ -193,7 +193,7 @@ describe('MCPClient — modern discovery', () => {
 		})
 	})
 
-	it('does not retry a modern request with a legacy-only offer', async () => {
+	it('refuses to retry a modern request with a legacy-only offer', async () => {
 		const peer = createFixturePeer({
 			reply: (request) => {
 				if (request.method !== 'server/discover' || request.id === undefined) return undefined
@@ -622,7 +622,7 @@ describe('MCPClient — modern discovery', () => {
 		}
 	})
 
-	it('does not fall back when the modern revision is pinned', async () => {
+	it('skips fallback when the modern revision is pinned', async () => {
 		const peer = createFixturePeer({
 			reply: (request) => {
 				if (request.method !== 'server/discover' || request.id === undefined) return undefined
@@ -796,7 +796,7 @@ describe('MCPClient — tools() (discovery + local-tool wrapping)', () => {
 		expect(greet?.parameters).toEqual(CLOSED_PARAMETERS)
 	})
 
-	it("the wrapped tool's execute calls back over the transport and returns the remote value", async () => {
+	it('invokes tools/call over the transport and returns the remote value when executing a wrapped tool', async () => {
 		const client = createMCPClient({ transport: createDispatchPeer(createPeerServer()) })
 		await client.connect()
 		const tools = await client.tools()
@@ -808,7 +808,7 @@ describe('MCPClient — tools() (discovery + local-tool wrapping)', () => {
 		expect(value).toEqual({ echoed: 'pong' })
 	})
 
-	it('a wrapped remote-erroring tool, added to a ToolManager, is isolated into a failure result', async () => {
+	it('isolates a wrapped remote-erroring tool into a failure result inside ToolManager', async () => {
 		const client = createMCPClient({ transport: createDispatchPeer(createPeerServer()) })
 		await client.connect()
 		const remote = createToolManager()
@@ -2358,7 +2358,7 @@ describe('MCPMessageTransportInterface — a failing send rejects, never throws'
 })
 
 describe('MCPClient — observer safety', () => {
-	it('a throwing connect listener cannot corrupt connect, and routes to the error handler', async () => {
+	it('isolates a throwing connect listener without corrupting connect and routes to the error handler', async () => {
 		const loopback = createDispatchPeer(createPeerServer())
 		const errors: Array<readonly [unknown, string]> = []
 		// The emitter's `error` handler receives (error, event) — never a domain event.
@@ -2439,7 +2439,7 @@ describe('MCPClient — discovery requires resultType', () => {
 		expect(peer.sent).toEqual(['server/discover'])
 	})
 
-	it('CONTROL — a different method omitting resultType is not refused', async () => {
+	it('accepts a different method omitting resultType [control]', async () => {
 		// `tools/list` answering without the discriminator is a legacy-shaped result the
 		// response path still admits; the discovery rule must not fire for it.
 		const peer = createCallPeer((request) =>
@@ -2501,7 +2501,7 @@ describe('MCPClient — call() result polymorphism', () => {
 		expect(outcome.requestState).toBe('opaque-state')
 	})
 
-	it('CONTROL — an unknown resultType is refused even on tools/call', async () => {
+	it('refuses an unknown resultType even on tools/call [control]', async () => {
 		// The class the arm narrowing structurally cannot handle. Carrying it would
 		// hand a caller an arm whose meaning this client invented.
 		const peer = createCallPeer((request) =>
@@ -2552,7 +2552,7 @@ describe('MCPClient — call() result polymorphism', () => {
 		})
 	})
 
-	it('a wrapped tool throws rather than handing an agent a deferred answer', async () => {
+	it('throws from a wrapped tool rather than handing an agent a deferred answer', async () => {
 		const peer = createCallPeer((request) => {
 			if (request.id === undefined) return undefined
 			if (request.method === 'tools/list') {
@@ -2976,7 +2976,7 @@ describe('MCPClient — per-request cancellation', () => {
 		expect(frames[1]?.params).toEqual({ requestId: ids[1] })
 	})
 
-	it('CONTROL — a duplex:false carrier settles the caller and sends ZERO frames', async () => {
+	it('settles the caller and sends ZERO frames on a duplex:false carrier [control]', async () => {
 		// Drawn from outside the frame's population: a carrier with no client-to-server
 		// notification channel at all. The dated revision defines none over Streamable HTTP,
 		// where closing the response stream is itself the cancellation signal.

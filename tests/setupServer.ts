@@ -5,9 +5,15 @@ import type {
 	JSONRPCNotification,
 	JSONRPCResponse,
 } from '@orkestrel/jsonrpc'
-import { buildJSONRPCResult, isJSONRPCId } from '@orkestrel/jsonrpc'
+import { buildJSONRPCResult, isJSONRPCId, JSONRPC_INVALID_REQUEST } from '@orkestrel/jsonrpc'
 import type { MiddlewareContext, NextFunction, UpgradeHandler } from '@orkestrel/server'
-import type { RecorderInterface } from '@orkestrel/test'
+import type {
+	Matrix,
+	MatrixCase,
+	MatrixSubject,
+	RecorderInterface,
+	StateScenario,
+} from '@orkestrel/test'
 import type { MCPLegacyVersion } from '@src/core'
 import type { MCPStream } from '@src/core'
 import type { SSEMessage } from '@orkestrel/server'
@@ -94,14 +100,29 @@ import {
 	ADDITION_PARAMETERS,
 	createJSONRPCRequest,
 	createCalculatorServer,
+	createManualClock,
 	MCPFixtureCell,
 } from './setup.js'
 import { createServer as createHTTPServer, request as httpRequest } from 'node:http'
 import { connect } from 'node:net'
 import { Duplex, PassThrough } from 'node:stream'
-import { isRecord, attempt, isFiniteNumber, isString, isArray } from '@orkestrel/contract'
+import {
+	attempt,
+	isArray,
+	isFiniteNumber,
+	isRecord,
+	isString,
+	parseJSON,
+} from '@orkestrel/contract'
 import { extractSourceLines, extractFenceImports, findMissing } from '@orkestrel/guide'
-import { waitForDelay, waitForCondition, waitForEvent } from '@orkestrel/test'
+import {
+	buildMatrixSubjects,
+	resolveMatrix,
+	waitForCondition,
+	waitForDelay,
+	waitForEvent,
+} from '@orkestrel/test'
+import { isRunning, readMatrix } from '@orkestrel/test/server'
 import {
 	computeWebSocketAccept,
 	encodeWebSocketFrame,
@@ -120,13 +141,21 @@ import { createDispatcher } from '@orkestrel/router'
 import { createServer } from '@orkestrel/server'
 import { createTool, createToolManager } from '@orkestrel/tool'
 import {
-	createMCPServer,
-	createMCPClient,
-	parseJSONRPCMessage,
-	MCP_HANDSHAKE_VERSION,
 	createHTTPClientTransport,
+	createMCPClient,
+	createMCPServer,
+	encodeSentinel,
+	MCPError,
+	MCP_HANDSHAKE_VERSION,
+	MCP_PARAM_PREFIX,
+	parseJSONRPCMessage,
 } from '@src/core'
-import { createMCPContinuation, createMCPRoutes, createWebSocketServer } from '@src/server'
+import {
+	createMCPContinuation,
+	createMCPRoutes,
+	createWebSocketServer,
+	MCPSessionStore,
+} from '@src/server'
 
 export function createRemoteServer(): MCPServerInterface {
 	const tools = createToolManager()
@@ -918,6 +947,14 @@ export function readDescendantPid(message: JSONRPCMessage): number {
 	const value = message.result['pid']
 	if (typeof value !== 'number') throw new Error('The descendant report carries no pid')
 	return value
+}
+
+/** Terminates a spawned descendant process if its pid was captured and is still running. */
+export function killDescendant(pid: number | undefined): void {
+	if (pid === undefined || !isRunning(pid)) return
+	try {
+		process.kill(pid)
+	} catch {}
 }
 
 /**
@@ -5399,3 +5436,674 @@ export const OWNERSHIP_SOURCES: readonly string[] = Object.freeze([
 	'src/core/MCPStreamController.ts',
 	'src/core/MCPTextStreamController.ts',
 ])
+
+export const MATRIX_DIRECTORY = new URL('./fixtures/matrices/', import.meta.url)
+
+export const MATRIX_SPOKEN_RULES: ReadonlyArray<readonly [RegExp, readonly string[]]> =
+	Object.freeze([
+		[
+			/\b(?:MCPConnection|MCPClient|MCPServer|MCPSession|MCPSessionStore|#negotiate|#pending|#loseTransport|inferHeaderIssue|parseRequestContext)\b/,
+			['why'],
+		],
+	])
+
+/** Reads one test-only Markdown decision matrix under `tests/fixtures/matrices/`. */
+export function readMCPMatrix(scope: string): Matrix {
+	return readMatrix(MATRIX_DIRECTORY, scope)
+}
+
+export type SessionLifecycleState = 'absent' | 'active' | 'expired' | 'deleted'
+
+export type SessionLifecycleEvent =
+	| 'initialize-ok'
+	| 'initialize-refused'
+	| 'post-legacy'
+	| 'post-modern'
+	| 'get-stream'
+	| 'ttl-elapsed'
+	| 'delete'
+	| 'suspended-post-completes'
+
+export const SESSION_LIFECYCLE_STATES: readonly SessionLifecycleState[] = Object.freeze([
+	'absent',
+	'active',
+	'expired',
+	'deleted',
+])
+
+export const SESSION_LIFECYCLE_EVENTS: readonly SessionLifecycleEvent[] = Object.freeze([
+	'initialize-ok',
+	'initialize-refused',
+	'post-legacy',
+	'post-modern',
+	'get-stream',
+	'ttl-elapsed',
+	'delete',
+	'suspended-post-completes',
+])
+
+export const SESSION_LIFECYCLE_SUBJECTS: readonly MatrixSubject[] = Object.freeze(
+	buildMatrixSubjects({
+		from: SESSION_LIFECYCLE_STATES,
+		event: SESSION_LIFECYCLE_EVENTS,
+	}),
+)
+
+const SESSION_TTL = 5_000
+
+/** Drives a real HTTP server + {@link MCPSessionStore} through session lifecycle scenarios. */
+export class SessionLifecycleProbe {
+	readonly #clock = createManualClock(10_000)
+	readonly #store = new MCPSessionStore()
+	readonly #ttl = SESSION_TTL
+	#handle: StartedServerInterface<AppState> | undefined
+	#trackedId: string | undefined
+	#refuseHandshake = false
+	#holdGate: PromiseWithResolvers<void> | undefined
+	#holdEntered: PromiseWithResolvers<void> | undefined
+	#suspendedResponse: Promise<Response> | undefined
+	#phase: SessionLifecycleState = 'absent'
+	#lastStatus = 0
+	#lastStamped: 'yes' | 'no' = 'no'
+	#lastStored: 'yes' | 'no' = 'no'
+
+	get phase(): SessionLifecycleState {
+		return this.#phase
+	}
+
+	get lastStatus(): number {
+		return this.#lastStatus
+	}
+
+	get lastStamped(): 'yes' | 'no' {
+		return this.#lastStamped
+	}
+
+	get lastStored(): 'yes' | 'no' {
+		return this.#lastStored
+	}
+
+	get trackedId(): string | undefined {
+		return this.#trackedId
+	}
+
+	async start(): Promise<void> {
+		if (this.#handle !== undefined) return
+		const legacy = createMCPLegacy(
+			createMCPServer({
+				identity: { name: 'session-probe', version: '1.0.0' },
+				tools: createToolManager(),
+				handshake: async () => {
+					if (this.#refuseHandshake) {
+						throw new MCPError('Handshake refused', JSONRPC_INVALID_REQUEST)
+					}
+				},
+			}),
+		)
+		const dispatcher = createDispatcher<AppState>()
+		dispatcher.add(createMCPRoutes<AppState>(legacy))
+		const server = createServer<AppState>({ dispatcher, state: () => ({}) })
+		server.use(
+			createMCPSession<AppState>({
+				store: this.#store,
+				ttl: this.#ttl,
+				clock: () => this.#clock.now(),
+			}),
+		)
+		server.use(async (input, _context, next) => {
+			if (input.headers.get('x-hold-post') === '1' && this.#holdGate !== undefined) {
+				this.#holdEntered?.resolve()
+				await this.#holdGate.promise
+			}
+			return next()
+		})
+		this.#handle = await startServer(server)
+	}
+
+	async close(): Promise<void> {
+		this.#holdEntered?.resolve()
+		this.#holdGate?.resolve()
+		if (this.#suspendedResponse !== undefined) {
+			await this.#suspendedResponse.catch(() => undefined)
+			this.#suspendedResponse = undefined
+		}
+		if (this.#handle !== undefined) {
+			await this.#handle.stop()
+			this.#handle = undefined
+		}
+	}
+
+	async prepare(from: SessionLifecycleState, event: SessionLifecycleEvent): Promise<void> {
+		await this.start()
+		if (from === 'absent') {
+			this.#phase = 'absent'
+			return
+		}
+		await this.act('initialize-ok')
+		if (event === 'suspended-post-completes') {
+			this.#beginSuspendedPost()
+			await this.#holdEntered?.promise
+		}
+		if (from === 'expired') {
+			this.#clock.advance(this.#ttl + 1_000)
+			if (event === 'suspended-post-completes') {
+				await this.#sendPingWithoutSession()
+			}
+			this.#phase = 'expired'
+			return
+		}
+		if (from === 'deleted') {
+			await this.act('delete')
+			this.#phase = 'deleted'
+		}
+	}
+
+	async act(event: SessionLifecycleEvent): Promise<void> {
+		await this.start()
+		const handle = this.#handle
+		if (handle === undefined) throw new Error('Session probe server did not start')
+		switch (event) {
+			case 'initialize-ok': {
+				this.#refuseHandshake = false
+				const response = await postSession(handle.base, this.#trackedId, {
+					jsonrpc: '2.0',
+					id: 1,
+					method: 'initialize',
+					params: { protocolVersion: MCP_HANDSHAKE_VERSION },
+				})
+				await response.text()
+				const headerId = response.headers.get(MCP_SESSION_HEADER)
+				if (this.#phase !== 'deleted' && headerId !== null) {
+					this.#trackedId = headerId
+					this.#phase = 'active'
+				}
+				this.#recordHttp(response.status, this.#phase === 'deleted' ? false : headerId !== null)
+				return
+			}
+			case 'initialize-refused': {
+				this.#refuseHandshake = true
+				const response = await postSession(handle.base, this.#trackedId, {
+					jsonrpc: '2.0',
+					id: 2,
+					method: 'initialize',
+					params: { protocolVersion: MCP_HANDSHAKE_VERSION },
+				})
+				await response.text()
+				this.#refuseHandshake = false
+				if (this.#phase === 'expired') {
+					this.#phase = 'deleted'
+				}
+				this.#recordHttp(response.status, response.headers.get(MCP_SESSION_HEADER) !== null)
+				return
+			}
+			case 'post-legacy': {
+				const response = await postSession(
+					handle.base,
+					this.#trackedId,
+					createJSONRPCRequest({ method: 'tools/list' }),
+					{ [MCP_PROTOCOL_VERSION_HEADER]: MCP_HANDSHAKE_VERSION },
+				)
+				await response.text()
+				if (this.#phase === 'expired') {
+					this.#phase = 'deleted'
+				}
+				this.#recordHttp(response.status, response.headers.get(MCP_SESSION_HEADER) !== null)
+				return
+			}
+			case 'post-modern': {
+				const response = await postSession(
+					handle.base,
+					this.#trackedId,
+					{
+						jsonrpc: '2.0',
+						id: 3,
+						method: 'tools/list',
+						params: {
+							_meta: {
+								[MCP_META_VERSION]: MCP_MODERN_VERSION,
+								[MCP_META_CAPABILITIES]: {},
+							},
+						},
+					},
+					{
+						[MCP_PROTOCOL_VERSION_HEADER]: MCP_MODERN_VERSION,
+						[MCP_METHOD_HEADER]: 'tools/list',
+					},
+				)
+				await response.text()
+				this.#recordHttp(response.status, response.headers.get(MCP_SESSION_HEADER) !== null)
+				return
+			}
+			case 'get-stream': {
+				const headers: Record<string, string> = { accept: 'text/event-stream' }
+				if (this.#trackedId !== undefined) headers[MCP_SESSION_HEADER] = this.#trackedId
+				const response = await fetch(`${handle.base}/mcp`, { headers })
+				await response.body?.cancel()
+				if (this.#phase === 'expired') {
+					this.#phase = 'deleted'
+				}
+				this.#recordHttp(response.status, response.status === 200)
+				return
+			}
+			case 'ttl-elapsed': {
+				this.#clock.advance(this.#ttl + 1_000)
+				if (this.#phase === 'active') {
+					this.#phase = 'expired'
+				}
+				this.#recordHttp(0, false)
+				return
+			}
+			case 'delete': {
+				const headers: Record<string, string> = {}
+				if (this.#trackedId !== undefined) headers[MCP_SESSION_HEADER] = this.#trackedId
+				const response = await fetch(`${handle.base}/mcp`, { method: 'DELETE', headers })
+				await response.text()
+				if (this.#phase === 'active' || this.#phase === 'expired') {
+					this.#phase = 'deleted'
+				}
+				this.#recordHttp(response.status, false)
+				return
+			}
+			case 'suspended-post-completes': {
+				if (this.#suspendedResponse === undefined) {
+					this.#recordHttp(0, false)
+					return
+				}
+				this.#holdGate?.resolve()
+				const response = await this.#suspendedResponse
+				this.#suspendedResponse = undefined
+				await response.text()
+				if (this.#phase === 'expired') {
+					this.#phase = 'deleted'
+				}
+				this.#recordHttp(response.status, response.headers.get(MCP_SESSION_HEADER) !== null)
+			}
+		}
+	}
+
+	#beginSuspendedPost(): void {
+		const handle = this.#handle
+		if (handle === undefined) throw new Error('Session probe server did not start')
+		this.#holdGate = Promise.withResolvers<void>()
+		this.#holdEntered = Promise.withResolvers<void>()
+		this.#suspendedResponse = postSession(
+			handle.base,
+			this.#trackedId,
+			createJSONRPCRequest({ method: 'tools/list' }),
+			{
+				[MCP_PROTOCOL_VERSION_HEADER]: MCP_HANDSHAKE_VERSION,
+				'x-hold-post': '1',
+			},
+		)
+	}
+
+	async #sendPingWithoutSession(): Promise<void> {
+		const handle = this.#handle
+		if (handle === undefined) return
+		const response = await postSession(handle.base, undefined, {
+			jsonrpc: '2.0',
+			id: 99,
+			method: 'ping',
+		})
+		await response.text()
+	}
+
+	#recordHttp(status: number, stamped: boolean): void {
+		const entry = this.#trackedId === undefined ? undefined : this.#store.get(this.#trackedId)
+		const live = entry !== undefined && this.#clock.now() - entry.touched < this.#ttl
+		this.#lastStatus = status
+		this.#lastStamped = stamped ? 'yes' : 'no'
+		this.#lastStored = live ? 'yes' : 'no'
+	}
+}
+
+/** Creates one {@link SessionLifecycleProbe} backed by a real HTTP server and session store. */
+export function createSessionLifecycleProbe(): SessionLifecycleProbe {
+	return new SessionLifecycleProbe()
+}
+
+/** Builds executable {@link StateScenario} entries for all `session-lifecycle` matrix rows. */
+export function createSessionLifecycleScenarios(
+	matrix: Matrix,
+): ReadonlyArray<
+	StateScenario<SessionLifecycleState, SessionLifecycleEvent, SessionLifecycleProbe>
+> {
+	return SESSION_LIFECYCLE_STATES.flatMap((from) =>
+		SESSION_LIFECYCLE_EVENTS.map((event) => {
+			const resolved = resolveMatrix(matrix, { from, event }, 'ruled')
+			const to = resolved['to']
+			if (to !== 'absent' && to !== 'active' && to !== 'expired' && to !== 'deleted') {
+				throw new Error(`Invalid session-lifecycle target '${String(to)}'`)
+			}
+			const expectedStatus = resolved['status']
+			const expectedStored = resolved['stored']
+			const expectedStamped = resolved['stamped']
+			return {
+				transition: {
+					name: `session-lifecycle:${from}+${event}->${to}`,
+					from,
+					event,
+					to,
+				},
+				arrange: (probe) => probe.prepare(from, event),
+				act: (probe, action) => probe.act(action),
+				assert: async (probe, target) => {
+					try {
+						if (probe.phase !== target) {
+							throw new Error(`Expected phase '${target}', observed '${probe.phase}'`)
+						}
+						if (probe.lastStatus !== expectedStatus) {
+							throw new Error(
+								`Expected status ${String(expectedStatus)}, observed ${String(probe.lastStatus)}`,
+							)
+						}
+						if (probe.lastStored !== expectedStored) {
+							throw new Error(
+								`Expected stored=${String(expectedStored)}, observed ${String(probe.lastStored)}`,
+							)
+						}
+						if (probe.lastStamped !== expectedStamped) {
+							throw new Error(
+								`Expected stamped=${String(expectedStamped)}, observed ${String(probe.lastStamped)}`,
+							)
+						}
+					} finally {
+						await probe.close()
+					}
+				},
+			}
+		}),
+	)
+}
+
+export type ServerRoutingOrigin = 'allowed' | 'blocked'
+export type ServerRoutingShape =
+	| 'modern'
+	| 'legacy-handshake'
+	| 'legacy-ping'
+	| 'legacy-rpc'
+	| 'malformed-json'
+	| 'invalid-with-id'
+	| 'ignored-frame'
+export type ServerRoutingMetadata = 'valid' | 'malformed'
+export type ServerRoutingProtocol = 'modern' | 'legacy' | 'unsupported' | 'missing'
+export type ServerRoutingTarget = 'valid' | 'bad-method' | 'bad-name' | 'bad-param'
+
+export const SERVER_ROUTING_ORIGINS: readonly ServerRoutingOrigin[] = Object.freeze([
+	'allowed',
+	'blocked',
+])
+
+export const SERVER_ROUTING_SHAPES: readonly ServerRoutingShape[] = Object.freeze([
+	'modern',
+	'legacy-handshake',
+	'legacy-ping',
+	'legacy-rpc',
+	'malformed-json',
+	'invalid-with-id',
+	'ignored-frame',
+])
+
+export const SERVER_ROUTING_METADATA: readonly ServerRoutingMetadata[] = Object.freeze([
+	'valid',
+	'malformed',
+])
+
+export const SERVER_ROUTING_PROTOCOLS: readonly ServerRoutingProtocol[] = Object.freeze([
+	'modern',
+	'legacy',
+	'unsupported',
+	'missing',
+])
+
+export const SERVER_ROUTING_TARGETS: readonly ServerRoutingTarget[] = Object.freeze([
+	'valid',
+	'bad-method',
+	'bad-name',
+	'bad-param',
+])
+
+export const SERVER_ROUTING_SUBJECTS: readonly MatrixSubject[] = Object.freeze(
+	buildMatrixSubjects({
+		origin: SERVER_ROUTING_ORIGINS,
+		shape: SERVER_ROUTING_SHAPES,
+		metadata: SERVER_ROUTING_METADATA,
+		protocol: SERVER_ROUTING_PROTOCOLS,
+		target: SERVER_ROUTING_TARGETS,
+	}),
+)
+
+export interface ServerRoutingInput {
+	readonly origin: ServerRoutingOrigin
+	readonly shape: ServerRoutingShape
+	readonly metadata: ServerRoutingMetadata
+	readonly protocol: ServerRoutingProtocol
+	readonly target: ServerRoutingTarget
+}
+
+export interface ServerRoutingOutcome {
+	readonly http: number
+	readonly code: number
+}
+
+function buildRoutingBody(shape: ServerRoutingShape, metadata: ServerRoutingMetadata): string {
+	switch (shape) {
+		case 'malformed-json':
+			return '{invalid-json'
+		case 'invalid-with-id':
+			return JSON.stringify({ jsonrpc: '2.0', id: 1 })
+		case 'ignored-frame':
+			return JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} })
+		case 'legacy-handshake':
+			return JSON.stringify({
+				jsonrpc: '2.0',
+				id: 1,
+				method: 'initialize',
+				params: { protocolVersion: MCP_HANDSHAKE_VERSION },
+			})
+		case 'legacy-ping':
+			return JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })
+		case 'legacy-rpc':
+			return JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+		case 'modern':
+			return JSON.stringify({
+				jsonrpc: '2.0',
+				id: 1,
+				method: 'tools/call',
+				params: {
+					name: 'route',
+					arguments: { value: 'hello', count: 1 },
+					_meta:
+						metadata === 'valid'
+							? { [MCP_META_VERSION]: MCP_MODERN_VERSION, [MCP_META_CAPABILITIES]: {} }
+							: { [MCP_META_VERSION]: MCP_MODERN_VERSION, [MCP_META_CAPABILITIES]: 'invalid' },
+				},
+			})
+	}
+}
+
+function buildRoutingHeaders(input: ServerRoutingInput): Record<string, string> {
+	const headers: Record<string, string> = {
+		'content-type': 'application/json',
+		origin: input.origin === 'allowed' ? 'https://allowed.test' : 'https://blocked.test',
+	}
+	if (input.protocol === 'modern') headers[MCP_PROTOCOL_VERSION_HEADER] = MCP_MODERN_VERSION
+	if (input.protocol === 'legacy') headers[MCP_PROTOCOL_VERSION_HEADER] = MCP_HANDSHAKE_VERSION
+	if (input.protocol === 'unsupported') headers[MCP_PROTOCOL_VERSION_HEADER] = '2024-01-01'
+	headers[MCP_METHOD_HEADER] = input.target === 'bad-method' ? 'tools/list' : 'tools/call'
+	headers[MCP_NAME_HEADER] = input.target === 'bad-name' ? 'wrong-tool' : encodeSentinel('route')
+	headers[`${MCP_PARAM_PREFIX}value`] = input.target === 'bad-param' ? 'tampered' : 'hello'
+	headers[`${MCP_PARAM_PREFIX}Count`] = '1'
+	return headers
+}
+
+function requireAxisValue<T extends string>(
+	value: unknown,
+	allowed: readonly T[],
+	name: string,
+): T {
+	for (const candidate of allowed) {
+		if (candidate === value) return candidate
+	}
+	throw new Error(`Invalid server-routing ${name}: '${String(value)}'`)
+}
+
+/** Evaluates one HTTP POST routing case against a real annotated MCP server handler. */
+export async function evaluateServerRoutingCase(
+	subject: ServerRoutingInput | Readonly<Record<string, unknown>>,
+): Promise<ServerRoutingOutcome> {
+	const input: ServerRoutingInput = {
+		origin: requireAxisValue(subject['origin'], SERVER_ROUTING_ORIGINS, 'origin'),
+		shape: requireAxisValue(subject['shape'], SERVER_ROUTING_SHAPES, 'shape'),
+		metadata: requireAxisValue(subject['metadata'], SERVER_ROUTING_METADATA, 'metadata'),
+		protocol: requireAxisValue(subject['protocol'], SERVER_ROUTING_PROTOCOLS, 'protocol'),
+		target: requireAxisValue(subject['target'], SERVER_ROUTING_TARGETS, 'target'),
+	}
+	const handler = createLegacyPostHandler(createAnnotatedServer(), {
+		stream: false,
+		origin: { origins: ['https://allowed.test'] },
+	})
+	const response = await handler(
+		new Request('https://allowed.test/mcp', {
+			method: 'POST',
+			headers: buildRoutingHeaders(input),
+			body: buildRoutingBody(input.shape, input.metadata),
+		}),
+	)
+	const text = await response.text()
+	const payload = text === '' ? undefined : parseJSON(text)
+	const error = isRecord(payload) ? payload['error'] : undefined
+	const code = isRecord(error) && typeof error['code'] === 'number' ? error['code'] : 0
+	return { http: response.status, code }
+}
+
+/** Builds representative `server-routing` {@link MatrixCase} vectors across all rule rows. */
+export function createServerRoutingCases(): readonly MatrixCase[] {
+	const cases: ServerRoutingInput[] = [
+		{ origin: 'blocked', shape: 'modern', metadata: 'valid', protocol: 'modern', target: 'valid' },
+		{
+			origin: 'allowed',
+			shape: 'malformed-json',
+			metadata: 'valid',
+			protocol: 'missing',
+			target: 'valid',
+		},
+		{
+			origin: 'allowed',
+			shape: 'ignored-frame',
+			metadata: 'valid',
+			protocol: 'missing',
+			target: 'valid',
+		},
+		{
+			origin: 'allowed',
+			shape: 'invalid-with-id',
+			metadata: 'valid',
+			protocol: 'missing',
+			target: 'valid',
+		},
+		{
+			origin: 'allowed',
+			shape: 'modern',
+			metadata: 'malformed',
+			protocol: 'modern',
+			target: 'valid',
+		},
+		{ origin: 'allowed', shape: 'modern', metadata: 'valid', protocol: 'missing', target: 'valid' },
+		{ origin: 'allowed', shape: 'modern', metadata: 'valid', protocol: 'legacy', target: 'valid' },
+		{
+			origin: 'allowed',
+			shape: 'modern',
+			metadata: 'valid',
+			protocol: 'unsupported',
+			target: 'valid',
+		},
+		{
+			origin: 'allowed',
+			shape: 'modern',
+			metadata: 'valid',
+			protocol: 'modern',
+			target: 'bad-method',
+		},
+		{
+			origin: 'allowed',
+			shape: 'modern',
+			metadata: 'valid',
+			protocol: 'modern',
+			target: 'bad-name',
+		},
+		{
+			origin: 'allowed',
+			shape: 'modern',
+			metadata: 'valid',
+			protocol: 'modern',
+			target: 'bad-param',
+		},
+		{ origin: 'allowed', shape: 'modern', metadata: 'valid', protocol: 'modern', target: 'valid' },
+		{
+			origin: 'allowed',
+			shape: 'legacy-handshake',
+			metadata: 'valid',
+			protocol: 'modern',
+			target: 'valid',
+		},
+		{
+			origin: 'allowed',
+			shape: 'legacy-handshake',
+			metadata: 'valid',
+			protocol: 'unsupported',
+			target: 'valid',
+		},
+		{
+			origin: 'allowed',
+			shape: 'legacy-handshake',
+			metadata: 'valid',
+			protocol: 'missing',
+			target: 'valid',
+		},
+		{
+			origin: 'allowed',
+			shape: 'legacy-ping',
+			metadata: 'valid',
+			protocol: 'legacy',
+			target: 'valid',
+		},
+		{
+			origin: 'allowed',
+			shape: 'legacy-rpc',
+			metadata: 'valid',
+			protocol: 'modern',
+			target: 'valid',
+		},
+		{
+			origin: 'allowed',
+			shape: 'legacy-rpc',
+			metadata: 'valid',
+			protocol: 'missing',
+			target: 'valid',
+		},
+		{
+			origin: 'allowed',
+			shape: 'legacy-rpc',
+			metadata: 'valid',
+			protocol: 'unsupported',
+			target: 'valid',
+		},
+		{
+			origin: 'allowed',
+			shape: 'legacy-rpc',
+			metadata: 'valid',
+			protocol: 'legacy',
+			target: 'valid',
+		},
+	]
+	const matrix = readMCPMatrix('server-routing')
+	return cases.map((subject, index) => {
+		const resolved = resolveMatrix(matrix, { ...subject }, 'ruled')
+		return {
+			label: `server-routing-${index + 1}`,
+			subject: { ...subject },
+			observed: resolved,
+		}
+	})
+}

@@ -92,9 +92,12 @@ const dispatcher = createMCPLegacy(
 )
 
 describe('legacy dispatch behavior freeze', () => {
-	it.each(MCP_LEGACY_CASES)('%s', async (_name, request, output) => {
-		expect(await dispatcher.dispatch(request)).toEqual(output)
-	})
+	it.each(MCP_LEGACY_CASES)(
+		'dispatches %s according to frozen behavior',
+		async (_name, request, output) => {
+			expect(await dispatcher.dispatch(request)).toEqual(output)
+		},
+	)
 })
 
 describe('the dispatch overloads', () => {
@@ -293,7 +296,7 @@ describe('MCPLegacy collapse boundaries', () => {
 		expect(executions).toEqual(['live'])
 	})
 
-	it('does not execute when the caller aborts before the first read', async () => {
+	it('skips execution when the caller aborts before the first read', async () => {
 		const controller = new AbortController()
 		const executions = new MCPFixtureCell(0)
 		const legacy = createMCPLegacy(
@@ -395,9 +398,15 @@ describe('MCPLegacy collapse boundaries', () => {
 		expect(signal.aborted).toBe(true)
 	})
 
-	it.each(['stop', 'dispose'])(
-		'aborts the source request when %s ends the adapter before its first read',
-		async (closure) => {
+	it.for([
+		{ closure: 'stop', end: (stream: MCPStreamControllerInterface) => stream.stop() },
+		{
+			closure: 'dispose',
+			end: (stream: MCPStreamControllerInterface) => stream[Symbol.asyncDispose](),
+		},
+	])(
+		'aborts the source request when $closure ends the adapter before its first read',
+		async ({ closure, end }) => {
 			const signals: AbortSignal[] = []
 			const server = createMCPServer({
 				identity: { name: 'stream', version: '1.0.0' },
@@ -415,8 +424,7 @@ describe('MCPLegacy collapse boundaries', () => {
 			})
 			if (!('next' in answer)) throw new Error('expected a controlled legacy progress stream')
 
-			if (closure === 'stop') answer.stop()
-			else await answer[Symbol.asyncDispose]()
+			await end(answer)
 
 			expect(signals[0]?.aborted).toBe(true)
 			await expect(answer.next()).rejects.toBeInstanceOf(DOMException)

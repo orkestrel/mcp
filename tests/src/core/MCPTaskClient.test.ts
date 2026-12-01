@@ -121,7 +121,7 @@ describe('MCPTaskClient — the shape', () => {
 	// CONTROL, from outside the extension's population: a peer that configured no `task` at all.
 	// Every scenario above runs against a server that opted IN, so nothing there can show what
 	// happens at the boundary — and the honest answer is the wire's, not a local refusal.
-	it('CONTROL — surfaces -32601 from a peer that configured no task extension', async () => {
+	it('surfaces -32601 from a peer that configured no task extension [control]', async () => {
 		const transport = createRecordingTransport(createCalculatorServer())
 		const client = createMCPClient({ transport, capabilities: TASK_CAPABILITIES })
 		await client.connect()
@@ -248,7 +248,7 @@ describe('MCPTaskClient — pollIntervalMs is a datum, not a loop', () => {
 	// cannot tell a silent client from a broken recorder. A consumer-written scheduler polls the
 	// same client, through the same transport, across the same real window — and the recorder
 	// must see it.
-	it('CONTROL — the recorder sees a consumer-written scheduler polling over real time', async () => {
+	it('records a consumer-written scheduler polling over real time [control]', async () => {
 		const { client, tasks, transport } = await connectTaskClient({ poll: POLL_INTERVAL })
 		const id = await startTask(client)
 		const mark = transport.frames.length

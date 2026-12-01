@@ -280,7 +280,7 @@ describe('publish — this page registering its tools with the document registry
 		expect(fixture.registrations()).toEqual([])
 	})
 
-	it('a queued publication does not see a tool added after its call', async () => {
+	it('ignores tools added after a queued publication call', async () => {
 		const { fixture, bridge } = createBridge()
 		const tools = createDescribedTools(5)
 

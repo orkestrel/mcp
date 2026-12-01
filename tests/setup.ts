@@ -6,7 +6,12 @@ import type {
 	JSONRPCRequest,
 	JSONRPCResponse,
 } from '@orkestrel/jsonrpc'
-import { buildJSONRPCResult, isJSONRPCErrorResponse } from '@orkestrel/jsonrpc'
+import {
+	buildJSONRPCError,
+	buildJSONRPCResult,
+	isJSONRPCErrorResponse,
+	isJSONRPCInvocation,
+} from '@orkestrel/jsonrpc'
 import type {
 	MCPCallResult,
 	MCPCompletion,
@@ -30,7 +35,15 @@ import type {
 import type { JSONValue } from '@orkestrel/contract'
 import type { EmitterErrorHandler } from '@orkestrel/emitter'
 import type { SSEEvent } from '@orkestrel/sse'
-import type { RecorderInterface } from '@orkestrel/test'
+import type { Matrix, MatrixSubject, RecorderInterface, StateScenario } from '@orkestrel/test'
+import {
+	buildMatrixSubjects,
+	createRecorder,
+	resolveMatrix,
+	waitForAbort,
+	waitForCondition,
+	waitForDelay,
+} from '@orkestrel/test'
 import type {
 	ToolCall,
 	ToolContext,
@@ -95,8 +108,7 @@ import {
 } from '@orkestrel/tool'
 import { createEmitter } from '@orkestrel/emitter'
 import { createSSEParser } from '@orkestrel/sse'
-import { createRecorder, waitForAbort, waitForDelay } from '@orkestrel/test'
-import { attempt, isArray, isRecord } from '@orkestrel/contract'
+import { attempt, isArray, isRecord, settle } from '@orkestrel/contract'
 import { MCPTextStreamController, supportsFormElicitation, supportsTask } from '@src/core'
 
 export async function* createReplyStream(
@@ -1636,6 +1648,17 @@ export async function refreshTools(
 	tools.remove(installed)
 	tools.add(accepted)
 	return { installed: accepted.map((tool) => tool.name), collisions, failures: [] }
+}
+
+/** Advances a client notification stream until a notification with the named method arrives. */
+export async function nextNotification(
+	notifications: AsyncIterable<JSONRPCNotification>,
+	method: string,
+): Promise<JSONRPCNotification | undefined> {
+	for await (const notification of notifications) {
+		if (notification.method === method) return notification
+	}
+	return undefined
 }
 
 /** Creates the guide's real duplex server pair and mixed local/remote tool registries. */
@@ -4499,3 +4522,290 @@ export const TASK_CONTEXT: MCPTaskContext = {
 }
 
 export const MCP_CLONE_LIMITS = Object.freeze({ bytes: 256, keys: 8, depth: 4 })
+
+export type ClientLifecycleState = 'disconnected' | 'negotiating' | 'connected'
+
+export type ClientLifecycleEvent =
+	| 'connect'
+	| 'handshake-accepted'
+	| 'handshake-rejected'
+	| 'disconnect'
+	| 'transport-closed'
+	| 'request'
+
+export const CLIENT_LIFECYCLE_STATES: readonly ClientLifecycleState[] = Object.freeze([
+	'disconnected',
+	'negotiating',
+	'connected',
+])
+
+export const CLIENT_LIFECYCLE_EVENTS: readonly ClientLifecycleEvent[] = Object.freeze([
+	'connect',
+	'handshake-accepted',
+	'handshake-rejected',
+	'disconnect',
+	'transport-closed',
+	'request',
+])
+
+export const CLIENT_LIFECYCLE_SUBJECTS: readonly MatrixSubject[] = Object.freeze(
+	buildMatrixSubjects({
+		from: CLIENT_LIFECYCLE_STATES,
+		event: CLIENT_LIFECYCLE_EVENTS,
+	}),
+)
+
+const CLIENT_LIFECYCLE_TRAJECTORIES: ReadonlyArray<
+	readonly [ClientLifecycleState, ClientLifecycleEvent, ClientLifecycleState]
+> = Object.freeze([
+	['disconnected', 'connect', 'negotiating'],
+	['disconnected', 'disconnect', 'disconnected'],
+	['disconnected', 'transport-closed', 'disconnected'],
+	['disconnected', 'request', 'disconnected'],
+	['negotiating', 'connect', 'negotiating'],
+	['negotiating', 'handshake-accepted', 'connected'],
+	['negotiating', 'handshake-rejected', 'disconnected'],
+	['negotiating', 'disconnect', 'disconnected'],
+	['negotiating', 'transport-closed', 'disconnected'],
+	['negotiating', 'request', 'negotiating'],
+	['connected', 'connect', 'connected'],
+	['connected', 'disconnect', 'disconnected'],
+	['connected', 'transport-closed', 'disconnected'],
+	['connected', 'request', 'connected'],
+])
+
+/** Drives a real {@link MCPClientInterface} through controlled handshake and teardown phases. */
+export class ClientLifecycleProbe {
+	readonly #emitter = createEmitter<MCPMessageTransportEventMap>()
+	readonly #client: MCPClientInterface
+	readonly #connects: number[] = []
+	readonly #disconnects: number[] = []
+	#gate: PromiseWithResolvers<boolean> | undefined
+	#pendingConnect: Promise<void> | undefined
+	#reentrantConnect: Promise<void> | undefined
+	#started = 0
+	#discoverCount = 0
+	#closed = 0
+	#lastIssued: 'yes' | 'no' | 'omitted' = 'omitted'
+
+	constructor() {
+		this.#client = createMCPClient({
+			transport: {
+				emitter: this.#emitter,
+				duplex: true,
+				session: undefined,
+				start: () => this.#start(),
+				send: (message) => this.#send(message),
+				close: () => this.#close(),
+			},
+			on: {
+				connect: () => this.#connects.push(1),
+				disconnect: () => this.#disconnects.push(1),
+			},
+		})
+	}
+
+	async #start(): Promise<void> {
+		this.#started += 1
+	}
+
+	async #send(message: JSONRPCMessage): Promise<void> {
+		if (!isJSONRPCInvocation(message) || message.id === undefined) return
+		if (message.method === 'server/discover') {
+			this.#discoverCount += 1
+			const gate = Promise.withResolvers<boolean>()
+			this.#gate = gate
+			const accept = await gate.promise
+			if (!accept) {
+				this.#emitter.emit(
+					'message',
+					buildJSONRPCError(message.id, MCP_UNSUPPORTED_VERSION, 'Unsupported version', {
+						supported: [],
+					}),
+				)
+				return
+			}
+			this.#emitter.emit(
+				'message',
+				buildJSONRPCResult(message.id, {
+					supportedVersions: [MCP_MODERN_VERSION],
+					capabilities: {},
+					resultType: 'complete',
+					ttlMs: 60_000,
+					cacheScope: 'private',
+				}),
+			)
+			return
+		}
+		this.#emitter.emit(
+			'message',
+			buildJSONRPCResult(message.id, {
+				tools: [],
+				resultType: 'complete',
+				ttlMs: 60_000,
+				cacheScope: 'private',
+			}),
+		)
+	}
+
+	async #close(): Promise<void> {
+		this.#closed += 1
+		this.#releaseGate(false)
+		this.#emitter.emit('close')
+	}
+
+	get client(): MCPClientInterface {
+		return this.#client
+	}
+
+	get started(): number {
+		return this.#started
+	}
+
+	get closed(): number {
+		return this.#closed
+	}
+
+	get connectEvents(): number {
+		return this.#connects.length
+	}
+
+	get disconnectEvents(): number {
+		return this.#disconnects.length
+	}
+
+	get lastIssued(): 'yes' | 'no' | 'omitted' {
+		return this.#lastIssued
+	}
+
+	get phase(): ClientLifecycleState {
+		if (this.#client.connected) return 'connected'
+		return this.#gate === undefined ? 'disconnected' : 'negotiating'
+	}
+
+	async arrange(from: ClientLifecycleState): Promise<void> {
+		if (from === 'disconnected') return
+		await this.act('connect')
+		if (from === 'connected') await this.act('handshake-accepted')
+	}
+
+	async act(event: ClientLifecycleEvent): Promise<void> {
+		this.#lastIssued = 'omitted'
+		switch (event) {
+			case 'connect': {
+				if (this.phase === 'connected') {
+					await this.#client.connect()
+					return
+				}
+				if (this.phase === 'negotiating') {
+					this.#reentrantConnect = this.#client.connect().catch(() => undefined)
+					await Promise.resolve()
+					if (this.#started !== 1 || this.#discoverCount !== 1) {
+						throw new Error('Expected reentrant connect to reuse the single in-flight negotiation')
+					}
+					return
+				}
+				const negotiation = this.#client.connect().catch(() => undefined)
+				this.#pendingConnect = negotiation
+				await waitForCondition('client negotiation gate opened', () => this.#gate !== undefined)
+				return
+			}
+			case 'handshake-accepted': {
+				this.#releaseGate(true)
+				await this.#pendingConnect
+				await this.#reentrantConnect
+				this.#pendingConnect = undefined
+				this.#reentrantConnect = undefined
+				return
+			}
+			case 'handshake-rejected': {
+				this.#releaseGate(false)
+				await this.#pendingConnect
+				await this.#reentrantConnect
+				this.#pendingConnect = undefined
+				this.#reentrantConnect = undefined
+				return
+			}
+			case 'disconnect': {
+				const pending = this.#pendingConnect
+				const reentrant = this.#reentrantConnect
+				this.#releaseGate(false)
+				await this.#client.disconnect()
+				await pending
+				await reentrant
+				this.#pendingConnect = undefined
+				this.#reentrantConnect = undefined
+				return
+			}
+			case 'transport-closed': {
+				const pending = this.#pendingConnect
+				const reentrant = this.#reentrantConnect
+				this.#releaseGate(false)
+				this.#emitter.emit('close')
+				await pending
+				await reentrant
+				this.#pendingConnect = undefined
+				this.#reentrantConnect = undefined
+				return
+			}
+			case 'request': {
+				const outcome = await settle(() => this.#client.tools())
+				this.#lastIssued = outcome.success ? 'yes' : 'no'
+			}
+		}
+	}
+
+	#releaseGate(accept: boolean): void {
+		const gate = this.#gate
+		this.#gate = undefined
+		gate?.resolve(accept)
+	}
+}
+
+/** Creates one isolated {@link ClientLifecycleProbe} driving a real {@link MCPClient}. */
+export function createClientLifecycleProbe(): ClientLifecycleProbe {
+	return new ClientLifecycleProbe()
+}
+
+/** Builds executable {@link StateScenario} rows backed by the `client-lifecycle` matrix. */
+export function createClientLifecycleScenarios(
+	matrix: Matrix,
+): ReadonlyArray<StateScenario<ClientLifecycleState, ClientLifecycleEvent, ClientLifecycleProbe>> {
+	return CLIENT_LIFECYCLE_TRAJECTORIES.map(([from, event, expectedTo]) => {
+		const resolved = resolveMatrix(matrix, { from, event }, 'ruled')
+		const matrixTo = resolved['to']
+		const matrixConnected = resolved['connected']
+		const matrixIssued = resolved['issued']
+		if (matrixTo !== expectedTo) {
+			throw new Error(
+				`client-lifecycle matrix disagreed on (${from}, ${event}): got '${String(matrixTo)}'`,
+			)
+		}
+		return {
+			transition: {
+				name: `client-lifecycle:${from}+${event}->${expectedTo}`,
+				from,
+				event,
+				to: expectedTo,
+			},
+			arrange: (probe, phase) => probe.arrange(phase),
+			act: (probe, action) => probe.act(action),
+			assert: (probe, to) => {
+				if (probe.phase !== to) {
+					throw new Error(`Expected phase '${to}', observed '${probe.phase}'`)
+				}
+				const connectedText = probe.client.connected ? 'yes' : 'no'
+				if (connectedText !== matrixConnected) {
+					throw new Error(
+						`Expected connected=${String(matrixConnected)}, observed ${connectedText}`,
+					)
+				}
+				if (probe.lastIssued !== matrixIssued) {
+					throw new Error(
+						`Expected issued='${String(matrixIssued)}', observed '${probe.lastIssued}'`,
+					)
+				}
+			},
+		}
+	})
+}

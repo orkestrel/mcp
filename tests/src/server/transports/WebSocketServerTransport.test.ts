@@ -281,7 +281,7 @@ describe('WebSocketServerTransport — the bound pump survives a peer that disco
 })
 
 describe('WebSocketServerTransport — close propagation', () => {
-	it('close() fires the transport close event', async () => {
+	it('fires the transport close event on close', async () => {
 		const [server] = duplexPair()
 		const ws = createNodeWebSocket({ socket: server, key: MCP_WEBSOCKET_KEY })
 		const transport = new WebSocketServerTransport(ws)
@@ -297,7 +297,7 @@ describe('WebSocketServerTransport — close propagation', () => {
 		expect(closed.value).toBe(1)
 	})
 
-	it('a peer close frame propagates to the transport close event', async () => {
+	it('propagates a peer close frame to the transport close event', async () => {
 		const [server, client] = duplexPair()
 		const ws = createNodeWebSocket({ socket: server, key: MCP_WEBSOCKET_KEY })
 		const transport = new WebSocketServerTransport(ws)
@@ -314,7 +314,7 @@ describe('WebSocketServerTransport — close propagation', () => {
 		expect(closed.value).toBe(1)
 	})
 
-	it('the session is undefined for the stateless v1', async () => {
+	it('exposes an undefined session for stateless v1', async () => {
 		const [server] = duplexPair()
 		const ws = createNodeWebSocket({ socket: server, key: MCP_WEBSOCKET_KEY })
 		const transport = new WebSocketServerTransport(ws)
@@ -354,7 +354,7 @@ describe('WebSocketServerTransport — close propagation', () => {
 // keeps a dead bridge on the socket's emitter — and a frame that arrives between `close()`
 // resolving and the peer's close echo still reaches a transport nobody is listening to.
 describe('WebSocketServerTransport — close releases the socket subscriptions', () => {
-	it('close() removes every subscription start() installed on the socket', async () => {
+	it('removes every subscription start() installed on the socket on close', async () => {
 		const [server] = duplexPair()
 		const ws = createNodeWebSocket({ socket: server, key: MCP_WEBSOCKET_KEY })
 		const before = [
@@ -381,7 +381,7 @@ describe('WebSocketServerTransport — close releases the socket subscriptions',
 		]).toEqual(before)
 	})
 
-	it('a frame arriving after close emits no message on the closed transport', async () => {
+	it('emits no message on the closed transport when a frame arrives after close', async () => {
 		const [server, client] = duplexPair()
 		const ws = createNodeWebSocket({ socket: server, key: MCP_WEBSOCKET_KEY })
 		const transport = new WebSocketServerTransport(ws)
@@ -399,7 +399,7 @@ describe('WebSocketServerTransport — close releases the socket subscriptions',
 		expect(messages).toEqual([])
 	})
 
-	it('a peer close frame releases the socket subscriptions too', async () => {
+	it('releases the socket subscriptions on a peer close frame', async () => {
 		const [server, client] = duplexPair()
 		const ws = createNodeWebSocket({ socket: server, key: MCP_WEBSOCKET_KEY })
 		const before = [
