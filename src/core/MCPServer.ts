@@ -156,7 +156,7 @@ import {
  *   no HTTP, no model. Wire fields are narrowed with the contract guards (no `as`).
  * - **Observable.** The owned `emitter` fires `request` at the top of every
  *   dispatch; the emitter isolates a listener throw and routes it to its `error` handler
- *   (the `error` option), so a listener throw can never escape the dispatch.
+ *   (the `error` option), so a listener throw can never propagate out of the dispatch.
  *
  * @example
  * ```ts
@@ -199,7 +199,7 @@ export class MCPServer implements MCPServerInterface {
 			...(options.error !== undefined ? { error: options.error } : {}),
 		})
 		this.#options = options
-		// Frozen because it is PUBLISHED (`limit`): the boundary checks below and whatever
+		// Frozen because it is PUBLISHED (`limit`): the following boundary checks and whatever
 		// stands in front of this server read one object, so a consumer cannot move a bound
 		// out from under a check that already ran.
 		this.#limits = Object.freeze({
@@ -319,8 +319,8 @@ export class MCPServer implements MCPServerInterface {
 		this.#emitter.emit('request', invocation.method, invocation.id, inferRequestEra(invocation))
 		// A NOTIFICATION is handled (the `request` event already fired) but NEVER produces
 		// a response, whatever its method (`notifications/initialized`, a fire-and-forget
-		// `ping`, an unknown method — all silent). So short-circuit here, and the branches
-		// below only ever run for a request that expects a reply.
+		// `ping`, an unknown method — all silent). So short-circuit here, and the following
+		// branches only ever run for a request that expects a reply.
 		if (invocation.id === undefined) {
 			return undefined
 		}
@@ -361,8 +361,8 @@ export class MCPServer implements MCPServerInterface {
 	// The seam carries the REQUEST arm, so no registration narrows anything: dispatch
 	// short-circuits a notification before this registry is read at all, so every handler here
 	// — and every handler a consumer adds — is invoked only for a call that expects an answer.
-	// Each of these registrations once opened with an `invocation.id === undefined`
-	// ternary answering `undefined` for a case that cannot arrive; the seam's own type now says
+	// Each of these registrations formerly opened with an `invocation.id === undefined`
+	// ternary answering `undefined` for a case that cannot arrive; the seam's own type states
 	// that, so the guards are gone rather than restated per member.
 	//
 	// A registration BINDS the resolved options only where it spends them. `MCPMethodHandler`
@@ -489,7 +489,7 @@ export class MCPServer implements MCPServerInterface {
 
 	// The built-in `server/discover` handler: a live read of server configuration with no
 	// await, so it has no cancellation point to spend the request's signal on and takes no
-	// options. The uniform seam is the registration above, not this private leaf.
+	// options. The uniform seam is the preceding registration, not this private leaf.
 	async #discover(request: JSONRPCRequest): Promise<JSONRPCResponse> {
 		return buildJSONRPCResult(request.id, buildDiscoverResult(this.#options))
 	}
@@ -882,7 +882,7 @@ export class MCPServer implements MCPServerInterface {
 	//
 	// The server policy decides first whether this call is a task. A client that cannot accept
 	// that selected outcome is then refused before the manager starts work; skipping the policy
-	// would silently bypass deployment task policy rather than merely choose an inline result.
+	// would silently skip deployment task policy rather than merely choose an inline result.
 	//
 	// Nothing about the task's WORK is here: no store, no timer, no status. All of them belong
 	// to the manager, which is also the only party that outlives this request.
@@ -1047,7 +1047,7 @@ export class MCPServer implements MCPServerInterface {
 	// principal, seal. The selector runs before the capability is known to be needed, because
 	// only a selector that ASKS for something makes the client's declaration relevant at all,
 	// and WHICH declaration matters is not knowable until the round exists; everything after
-	// it runs only once the answer is yes.
+	// it runs only after the answer is yes.
 	async #input(
 		request: JSONRPCRequest,
 		args: Readonly<Record<string, unknown>>,
@@ -1467,7 +1467,7 @@ export class MCPServer implements MCPServerInterface {
 		// will answer. `MCPStreamController` aborts the request's lifetime from every closure it
 		// has, so this signal fires for a completed exchange, a failed producer, a `stop()`, and
 		// a vanished client alike. The controller is the once-flag: `abort()` is idempotent and
-		// its listener runs at most once, so the `finally` below is the same release, not a
+		// its listener runs at most once, so the `finally` that follows is the same release, not a
 		// second one.
 		const slot = new AbortController()
 		slot.signal.addEventListener('abort', () => void (this.#subscriptions -= 1), { once: true })
@@ -1622,7 +1622,7 @@ export class MCPServer implements MCPServerInterface {
 	// expiry, no principal binding — because MCP does not own the task's input channel. The
 	// manager does, and every one of those bindings would have to be the manager's.
 	//
-	// The read below is PROVEN with the same guard `tasks/get` proves its answer with, not
+	// The following read is PROVEN with the same guard `tasks/get` proves its answer with, not
 	// merely compared against `undefined`. `update` answers `void`, so a read this method
 	// accepts is a write it authorized, and `undefined` is only ONE of the ways an
 	// implementation of this port says "no such task" — `null` is the ordinary JavaScript

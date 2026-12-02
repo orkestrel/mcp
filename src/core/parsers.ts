@@ -97,7 +97,7 @@ export function parseJSONRPCMessage(
  * {@link parseJSONRPCMessage} under the same `limits`. The version
  * must be a string but need not be supported; unsupported strings belong to the
  * dedicated protocol-version error path. Client identity is optional, but when
- * present it must carry string `name` and `version` members. Total over hostile and
+ * present it must carry string `name` and `version` members. Total over untrusted and
  * malformed input.
  *
  * @param value - The already-parsed request candidate to coerce
@@ -145,7 +145,7 @@ export function parseRequestContext(
  * application state. Every member is required except application state: a payload missing its
  * round cannot have the client's answers enforced, so it is refused rather than admitted
  * unenforced. An empty round is refused for the same reason — a retry against it would answer
- * no question at all. Total over malformed or hostile input.
+ * no question at all. Total over malformed or untrusted input.
  *
  * @param value - The opened canonical continuation value to parse
  * @returns The protected input state, or `undefined` when malformed

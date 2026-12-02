@@ -17,7 +17,7 @@ import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkes
 // performs the WebSocket handshake, so this face carries none of the Node client's
 // `node:crypto` / `node:http(s)` machinery.
 //
-// `MessagePortTransport` is the genuinely new capability: unlike the
+// `MessagePortTransport` is the distinct capability: unlike the
 // client-only carriers, a `MessagePort` is symmetric — the same class is handed
 // to either `bindServer` or `bindClient` (`@src/core`), the role coming from which
 // binder it is given to. `ScopeServerOptions`, `WorkerScopeInterface`, and
@@ -131,7 +131,7 @@ export interface ScopeServerInterface {
  * @remarks
  * - `accept` — optional identity gate consulted **before** a port-bearing `message`
  *   event is accepted; return `false` to drop the event (no binding, no reply).
- *   **`accept` gates only port-bearing events** — portless messages bypass it and
+ *   **`accept` gates only port-bearing events** — portless messages skip it and
  *   deliver directly to the implicit scope channel (the tool executes, blind; in a
  *   Service Worker the reply is silently dropped — see `createScopeServer`'s portless note).
  *   Prefer a handshake token in `event.data` as the primary pattern
@@ -497,7 +497,7 @@ export interface ModelContextAdoptOptions {
  *
  * The handle aborts exactly the registrations it made. WebMCP registration identity is the
  * tool name, per document, so a later registration of a name replaces the earlier one whichever
- * handle made it, and this handle's release takes whatever now stands under the names it
+ * handle made it, and this handle's release takes whatever stands under the names it
  * registered — including a same-name registration another handle made later. Names this handle
  * never registered are untouched.
  */

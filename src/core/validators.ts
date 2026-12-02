@@ -675,7 +675,7 @@ export function isMCPResource(value: unknown): value is MCPResource {
  * @remarks
  * Validates only `readOnlyHint` and `destructiveHint`; other wire fields are not consumed, so
  * the open `objectOf` combinator carries them through unread. Every declared member is
- * optional, a hostile read answers `false` rather than throwing, and an array is refused.
+ * optional, an untrusted read answers `false` rather than throwing, and an array is refused.
  *
  * @param value - The unknown wire annotations
  * @returns True if consumed annotation fields are optional booleans; false otherwise
@@ -1026,7 +1026,7 @@ export function isMCPContent(value: unknown): value is MCPContent {
  * known value, because the dated schema keeps adding them — a caller that needs a
  * specific result uses that result's own guard, which narrows to its literal.
  * Mutually exclusive with {@link isMCPLegacyResult} on every input: this one needs
- * `resultType` present and a string, that one needs it absent. Total over hostile
+ * `resultType` present and a string, that one needs it absent. Total over untrusted
  * input.
  *
  * @param value - The unknown value to inspect
@@ -1054,7 +1054,7 @@ export function isMCPResult(value: unknown): value is MCPResult {
  * @remarks
  * The legacy revision has no result discriminator, so the absence of `resultType` is
  * the whole membership rule. Mutually exclusive with {@link isMCPResult}. Total over
- * hostile input.
+ * untrusted input.
  *
  * @param value - The unknown value to inspect
  * @returns True if the value is a legacy result; false otherwise
@@ -1299,7 +1299,7 @@ export function isMCPTaskNotification(value: unknown): value is MCPTaskNotificat
 }
 
 // Every guard here is a TOTAL function over the already-`JSON.parse`d
-// value — adversarial input returns `false`, never throws. The raw-string
+// value — malformed or untrusted input returns `false`, never throws. The raw-string
 // `JSON.parse` (which CAN throw) happens in `MCPServer.handle` inside a try/catch;
 // these guards only ever see a parsed `unknown`. Recursive structure is walked
 // iteratively with explicit ancestor/depth bounds, and callback-capable boundaries use
@@ -1339,7 +1339,7 @@ export function isBoundedString(value: unknown, bytes: number): value is string 
  *
  * @remarks
  * Traversal is iterative, ancestor-aware, and contained by {@link attempt}; deep input,
- * cycles, accessors, hostile proxies, and `Map`/`Set` return `false` rather than throwing.
+ * cycles, accessors, untrusted proxies, and `Map`/`Set` return `false` rather than throwing.
  * The byte count matches `JSON.stringify` without first allocating the serialization.
  *
  * @param value - The unknown value to inspect
@@ -1392,7 +1392,7 @@ export function isMCPLegacyVersion(value: unknown): value is MCPLegacyVersion {
  * Every filter field is optional. Boolean notification families accept only booleans,
  * `resourceSubscriptions` accepts only an array of string URIs, and `taskIds` accepts only
  * an array of string task identifiers. Unknown fields remain open for protocol extensions
- * and are ignored by the built-in subscription matcher. Total over hostile input.
+ * and are ignored by the built-in subscription matcher. Total over untrusted input.
  *
  * A malformed `taskIds` is refused here rather than dropped, so the listen request that
  * carried it fails outright instead of quietly agreeing to a narrower subscription than
@@ -1771,7 +1771,7 @@ export function isMCPElicitResult(value: unknown): value is MCPElicitResult {
  * that answers more than it was asked is not refused for it. A `schema` that is not itself a
  * valid {@link MCPElicitSchema} admits nothing — an unenforceable schema is never a permissive
  * one — which is why `schema` is accepted as `unknown` and checked rather than trusted. Total
- * over hostile content and hostile schemas alike.
+ * over untrusted content and untrusted schemas alike.
  *
  * @param value - The accepted response content to check
  * @param schema - The exact {@link MCPElicitSchema} that was issued with the elicitation
@@ -1888,7 +1888,7 @@ export function isElicitContent(
  * @remarks
  * The dated schema declares `uri` with `format: uri`, so this applies the same RFC 3986
  * check {@link isAbsoluteURI} gives every other `format: uri` field the package validates,
- * including a URL-mode elicitation's `url`. Total over hostile input.
+ * including a URL-mode elicitation's `url`. Total over untrusted input.
  *
  * @param value - The unknown value to inspect
  * @returns True if `value` carries an absolute `uri` and an optional string `name`; false otherwise
@@ -1919,7 +1919,7 @@ export function isMCPRoot(value: unknown): value is MCPRoot {
  *
  * @remarks
  * The dated schema requires the `roots` array, and each root is checked by
- * {@link isMCPRoot}. Total over hostile input.
+ * {@link isMCPRoot}. Total over untrusted input.
  *
  * @param value - The unknown value to inspect
  * @returns True if `value` carries an array of valid roots; false otherwise
@@ -1952,7 +1952,7 @@ export function isMCPRootResult(value: unknown): value is MCPRootResult {
  * {@link isMCPContent} also admits, plus `tool_use` and `tool_result`. The resource arms of
  * {@link isMCPContent} are refused, because the schema leaves them out of a sampling
  * completion. A `tool_result` carries ordinary {@link isMCPContent} blocks and an open
- * `structuredContent`, which the schema constrains to no shape at all. Total over hostile
+ * `structuredContent`, which the schema constrains to no shape at all. Total over untrusted
  * input.
  *
  * @param value - The unknown value to inspect
@@ -1998,7 +1998,7 @@ export function isMCPSampleContent(value: unknown): value is MCPSampleContent {
  * tool-using model answers with `tool_use` and `tool_result` blocks, and a model answering in
  * several parts answers with the array. `stopReason` stays an open string because the schema
  * names `endTurn`, `stopSequence`, `maxTokens`, and `toolUse` and permits any other a provider
- * reports. Total over hostile input.
+ * reports. Total over untrusted input.
  *
  * @param value - The unknown value to inspect
  * @returns True if `value` has the sampling-completion shape; false otherwise
@@ -2047,7 +2047,7 @@ export function isMCPSampleResult(value: unknown): value is MCPSampleResult {
  * shape and once, on `accept`, for the content against the schema that round issued. A
  * URL-mode elicitation issues no schema, so only the shape is checked. A request this
  * package cannot recognize admits nothing, because an unrecognized question has no correct
- * answer. Total over hostile responses and hostile requests alike.
+ * answer. Total over untrusted responses and untrusted requests alike.
  *
  * @param value - The client's answer to check
  * @param request - The exact {@link MCPInputRequest} that was issued under the same key
@@ -2077,7 +2077,7 @@ export function isMCPInputResponse(value: unknown, request: unknown): value is M
  *
  * @remarks
  * Enforces the at-least-one-of rule at runtime: `inputRequests`, `requestState`, or
- * both must be present and valid. Total over hostile input.
+ * both must be present and valid. Total over untrusted input.
  *
  * @param value - The unknown value to inspect
  * @returns True if `value` is a valid input-required result; false otherwise
@@ -2128,7 +2128,7 @@ export function isInitializeRequest(value: unknown): value is JSONRPCInvocation 
  *
  * @remarks
  * Requires a valid request id and excludes the modern per-request wire shape.
- * Notifications and hostile or malformed values return false.
+ * Notifications and untrusted or malformed values return false.
  *
  * @param value - The already-parsed value to test
  * @returns True if `value` is a legacy `ping` request; false otherwise
@@ -2157,7 +2157,7 @@ export function isPingRequest(value: unknown): value is JSONRPCRequest {
  * `params._meta` carries the reserved protocol-version key. The key's value is
  * deliberately not narrowed here, so a present non-string version remains modern
  * and is rejected later by `parseRequestContext` rather than falling through to
- * legacy dispatch. Total over hostile and malformed input.
+ * legacy dispatch. Total over untrusted and malformed input.
  *
  * @param value - The already-parsed value to inspect
  * @returns True if the value is an invocation carrying the reserved version key; false otherwise

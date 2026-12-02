@@ -75,7 +75,7 @@ export class NodeWebSocketClientTransport implements MCPMessageTransportInterfac
 	readonly #url: string
 	readonly #headers: Readonly<Record<string, string>>
 	// Bound once, as fields, so `close` can remove exactly the subscriptions `#bind` installed:
-	// an inline arrow is a new function on every call and can never be removed by reference.
+	// an inline arrow is a distinct function on every call and can never be removed by reference.
 	readonly #frame = (text: string): void => this.#receive(text)
 	readonly #ending = (): void => this.#onClose()
 	readonly #failure = (error: unknown): void => this.#emitter.emit('error', error)
@@ -179,7 +179,7 @@ export class NodeWebSocketClientTransport implements MCPMessageTransportInterfac
 					reject(new Error('WebSocket handshake failed: Sec-WebSocket-Accept mismatch'))
 					return
 				}
-				// RE-ASK. Every state the guard at the top of `start()` read is stale by now: this
+				// RE-ASK. Every state the guard at the top of `start()` read is stale by this point: this
 				// handshake suspended across a real TCP connect and HTTP upgrade, during which a
 				// second `start()` may have installed its own socket or `close()` may have ended the
 				// transport. Nobody wants this one, so DESTROY it rather than binding a second,
@@ -203,8 +203,8 @@ export class NodeWebSocketClientTransport implements MCPMessageTransportInterfac
 				reject(new Error(`WebSocket upgrade declined with status ${response.statusCode ?? 0}`))
 			})
 			// A connection-level failure (refused, DNS, reset) — or the reset that follows the
-			// `close()` above destroying this request, which IS that close arriving rather than a
 			// fault: the caller asked for the transport to end, and it has.
+			// (`close()` earlier destroyed this request, which IS that close arriving rather than a fault.)
 			request.on('error', (error) => {
 				if (this.#closed) {
 					resolve()
@@ -236,7 +236,7 @@ export class NodeWebSocketClientTransport implements MCPMessageTransportInterfac
 
 	// One frame through the shared `deliverMessage` fold: a well-formed message re-emits on
 	// `message`; an unparsable or non-message frame surfaces on `error` and is dropped (never
-	// throws on adversarial wire input).
+	// throws on malformed or untrusted wire input).
 	#receive(text: string): void {
 		deliverMessage(this.#emitter, text, 'non-JSON-RPC WebSocket frame')
 	}

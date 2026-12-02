@@ -37,7 +37,7 @@ import { BrowserWebSocketClientTransport } from './transports/BrowserWebSocketCl
  * opens `new WebSocket(options.url, options.protocols)` and awaits the native
  * `'open'` event — the RFC 6455 handshake itself is the browser's concern. Each
  * JSON-RPC message the client `send`s before the socket opens is queued and flushed,
- * in order, once it does; each decoded reply is surfaced on the transport's
+ * in order, after it does; each decoded reply is surfaced on the transport's
  * `message` event for the client's id correlation.
  *
  * @param options - `url` (the remote WebSocket endpoint; required) and optional
@@ -260,7 +260,7 @@ export function createPageServer(options: PageServerOptions): PageServerInterfac
  *
  * The bridge borrows the registry. It aborts only the registrations it made, so a name it
  * never registered is left exactly as it found it. WebMCP keys a registration by tool name per
- * document, so releasing a name releases whatever now stands under it — a same-name
+ * document, so releasing a name releases whatever stands under it — a same-name
  * registration the page or another bridge made later goes with it.
  *
  * @param options - The document to bridge and the emitter's initial wiring; see

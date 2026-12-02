@@ -7,7 +7,7 @@ import { isFunction, isString, objectOf } from '@orkestrel/contract'
 // that. Both are built from `@orkestrel/contract`'s `objectOf`, which is the combinator this
 // case needs and the reason neither guard hand-rolls a read loop: it admits unknown members,
 // reads each declared member through `Reflect.get` so a prototype-carried operation satisfies
-// the shape, refuses arrays and primitives, and answers `false` on a hostile read instead of
+// the shape, refuses arrays and primitives, and answers `false` on an untrusted read instead of
 // throwing. Neither uses an exact-record guard. A `Document` and a `ModelContext` are platform
 // class instances whose members arrive through a prototype chain, and an exact-record guard
 // refuses exactly those — it would fail closed on every valid implementation.

@@ -76,7 +76,7 @@ import { isMCPVersion, isModernRequest } from '../validators.js'
  *   caller's request with silence would leave it waiting out its own deadline for a failure
  *   the transport already read. A valid JSON-RPC error body is emitted at any HTTP status,
  *   because the protocol carries that outcome in band. A `fetch` or decode failure on a
- *   success response surfaces on the `error` event rather than escaping `send`.
+ *   success response surfaces on the `error` event rather than propagating out of `send`.
  * - **Observable.** Owns the `emitter` ({@link MCPMessageTransportEventMap}); fires
  *   `message` per decoded reply, `error` on a fault, and `close` on `close()`.
  *
@@ -236,7 +236,7 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 	// body — emit nothing. An `application/json` body is one envelope; a `text/event-stream`
 	// body is decoded with the core SSEParser (one or more `data:` events). A non-success reply
 	// with no valid envelope rejects with its status and body shape. A success decode failure
-	// surfaces on `error` rather than escaping.
+	// surfaces on `error` rather than propagating out.
 	async #deliver(response: Response, sent: JSONRPCMessage): Promise<void> {
 		if (response.status === 202) return
 		const type = response.headers.get('content-type') ?? ''
@@ -283,7 +283,7 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 	//
 	// The SENT request decides whether this page joins the table or replaces it. A
 	// `tools/list` carrying no `cursor` is a FRESH listing, so the table is cleared before
-	// this page is cached: what the caller has now been told is this listing and nothing
+	// this page is cached: what the caller has been told is this listing and nothing
 	// earlier. A continuation carries the cursor the previous page handed back, so its page
 	// accumulates onto the ones before it. Without the split, a tool the fresh listing OMITS
 	// keeps projecting headers from a listing the caller has already been told is superseded.
@@ -291,7 +291,7 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 	// Arrival order decides nothing, because the SEND's own lineage stamp does. A listing another
 	// cursorless `tools/list` superseded before its answer arrived is DELIVERED whole — the
 	// exclusion and its `error` still apply — and caches nothing, so the table describes the
-	// latest fresh listing and its own continuations however overlapping answers interleave. A
+	// most recent fresh listing and its own continuations however overlapping answers interleave. A
 	// caller working from a superseded page projects nothing for its tools, which is the safe
 	// direction: the server's own bounded lookup stays the validation authority.
 	#select(message: JSONRPCMessage, sent: JSONRPCMessage): JSONRPCMessage {

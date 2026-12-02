@@ -71,7 +71,7 @@ export const DEFAULT_MCP_SESSION_TTL = 300_000
  *
  * @remarks
  * Ten seconds. The load-bearing property is the ordering, not the magnitude: this bound stays
- * below {@link import('@orkestrel/mcp').DEFAULT_MCP_REQUEST_TIMEOUT}, so a write the child never
+ * less than {@link import('@orkestrel/mcp').DEFAULT_MCP_REQUEST_TIMEOUT}, so a write the child never
  * reads fails as an undeliverable message while the request that carried it is still open,
  * rather than being masked by that request's own deadline expiring first. Override per
  * transport with `delivery`; an explicit `0` there removes the bound.

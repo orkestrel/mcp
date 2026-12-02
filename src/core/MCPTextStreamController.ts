@@ -37,7 +37,7 @@ import type { MCPStreamControllerInterface, MCPTextStreamControllerInterface } f
  *
  * const text = new MCPTextStreamController(controlled)
  * const first = await text.next() // one serialized notification
- * text.stop() // ends the TYPED exchange, not just this adapter
+ * text.stop() // ends the TYPED exchange, not only this adapter
  * ```
  */
 export class MCPTextStreamController implements MCPTextStreamControllerInterface {
@@ -109,7 +109,7 @@ export class MCPTextStreamController implements MCPTextStreamControllerInterface
 	 * Delegates downward exactly as {@link stop} does — disposing the serialized arm is
 	 * disposing the exchange, never this adapter alone.
 	 *
-	 * @returns Resolves once the typed exchange has ended
+	 * @returns Resolves after the typed exchange has ended
 	 */
 	async [Symbol.asyncDispose](): Promise<void> {
 		this.#stream.stop()

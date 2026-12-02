@@ -9,7 +9,7 @@ import { serializeJSON } from './helpers.js'
  *
  * The returned value is an owned, deeply frozen graph reconstructed from the canonical text;
  * the frozen tuple shares no mutable structure with the input. Invalid exact-JSON shapes,
- * hostile reflection, serialization failures, and values outside the byte, key, or depth limits
+ * untrusted reflection, serialization failures, and values outside the byte, key, or depth limits
  * return `undefined`.
  *
  * @param value - The unknown value to snapshot
@@ -46,7 +46,7 @@ export function snapshotJSON(
  * `error`. The returned result and tuple are frozen. Only a defined success value crosses the
  * bounded JSON ownership seam; it becomes an owned deeply frozen value and receives canonical
  * text. Value-less successes and failures pair with `undefined` text. Non-records, symbol keys,
- * accessors, hidden or extra properties, malformed discriminants or fields, hostile reflection,
+ * accessors, hidden or extra properties, malformed discriminants or fields, untrusted reflection,
  * and unbounded defined success values return `undefined`.
  *
  * @param value - The unknown Tool result candidate to snapshot

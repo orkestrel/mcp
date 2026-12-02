@@ -33,7 +33,7 @@ import { isWebMCPToolEvent } from './validators.js'
  * - **It borrows the registry, it does not own it.** The handle registers tools, retains one
  *   `AbortController` per registration, and aborts exactly those on `destroy`. WebMCP's own
  *   unregistration path is that abort. Registration identity is the tool name, per document,
- *   so releasing a name releases whatever now stands under it — including a same-name
+ *   so releasing a name releases whatever stands under it — including a same-name
  *   registration another handle made later.
  * - **`publish` snapshots at the call, then follows the manager.** The manager is projected
  *   when `publish` is called, before the work queues behind an earlier publication, so a
@@ -65,7 +65,7 @@ import { isWebMCPToolEvent } from './validators.js'
  * - **A later `publish` reconciles, and so does every synchronisation.** Each name is compared
  *   with what this handle already registered for it: the same manager holding the same tool
  *   leaves the registration alone, another tool of that same manager advertising an equal
- *   descriptor leaves it registered and records the tool it now stands for, and anything else
+ *   descriptor leaves it registered and records the tool it stands for, and anything else
  *   releases it and registers the new descriptor bound to the new manager. A name the snapshot
  *   dropped, or a name the manager no longer holds, is released — after the batch has
  *   reconciled, never before, so no name is withdrawn while the tools replacing it are still
@@ -159,7 +159,7 @@ export class ModelContext implements ModelContextInterface {
 
 	publish(tools: ToolManagerInterface, options?: ModelContextPublishOptions): Promise<void> {
 		// Projected here, at the call, rather than where the queue reaches this publication: the
-		// contract is the tools the manager holds now, and a manager mutated while this call
+		// contract is the tools the manager holds at the call, and a manager mutated while this call
 		// waits behind an earlier one must not decide what this call registers. The projection
 		// is also where a tool WebMCP cannot carry refuses the whole batch, so that refusal
 		// reaches the caller as a rejection rather than as a synchronous throw.
@@ -175,7 +175,7 @@ export class ModelContext implements ModelContextInterface {
 		// synchronisation of its own, queued after this publication rather than before it.
 		this.#pendingManager = undefined
 		const settled = this.#queue.then(() => this.#publish(tools, snapshot.value, options))
-		// The queue tracks completion, never outcome: a rejected publish must not poison the
+		// The queue tracks completion, never outcome: a rejected publish must not stall the
 		// next one, and the caller already receives the rejection through `settled`.
 		this.#queue = settled.catch(() => undefined)
 		return settled
@@ -269,19 +269,19 @@ export class ModelContext implements ModelContextInterface {
 		this.#queue = this.#queue.then(this.#sync.bind(this, tools, options)).catch(() => undefined)
 	}
 
-	// Brings this handle's registrations for one manager to what that manager holds NOW. The
+	// Brings this handle's registrations for one manager to what that manager holds at execution. The
 	// whole of what a followed change does: every tool the manager advertises reconciles, and a
 	// held name it dropped is released. Only registrations bound to this manager are released,
 	// so a name another manager's publication put there is left standing.
 	async #sync(tools: ToolManagerInterface, options?: ModelContextPublishOptions): Promise<void> {
 		// The mark clears as this work STARTS, not when it was queued: the manager is read
-		// below, so a change arriving from here on reaches a reading already taken and needs a
+		// next, so a change arriving from here on reaches a reading already taken and needs a
 		// synchronisation of its own. A mark a later change left is cleared with it, which
 		// costs one synchronisation that had already been covered and never one too few.
 		if (this.#pendingManager === tools) this.#pendingManager = undefined
 		if (this.#destroyed) return
 		// A tool WebMCP cannot carry is skipped rather than refusing anything, because a
-		// followed change has no caller a refusal could reach. The prune below then releases
+		// followed change has no caller a refusal could reach. The following prune then releases
 		// the name that skip left out, so the registry advertises only what this handle can
 		// carry rather than a descriptor whose tool the manager replaced with one WebMCP
 		// cannot carry.
@@ -330,7 +330,7 @@ export class ModelContext implements ModelContextInterface {
 			// Another tool of the same manager, under the same name, advertising the same
 			// descriptor. Execution routes through the manager by name, so a foreign agent
 			// already reaches the replacement's handler, and re-registering would abort a
-			// live registration to put an identical one back. The tool it now stands for is
+			// live registration to put an identical one back. The tool it stands for is
 			// recorded instead.
 			if (matchesDescriptor(held.descriptor, descriptor)) {
 				this.#registrations.set(descriptor.name, { ...held, tool })
@@ -391,11 +391,11 @@ export class ModelContext implements ModelContextInterface {
 	// protected whether or not their reconcile ran. A publication hands its own snapshot,
 	// across managers, because a publication decides the whole registry: reading the snapshot
 	// rather than the live manager is why a manager emptied mid-publication does not unregister
-	// what that publication captured. A synchronisation hands what the manager advertises now,
+	// what that publication captured. A synchronisation hands what the manager advertises at execution,
 	// and names the manager, because a followed change decides only what that manager put
 	// there.
 	#prune(projections: readonly WebMCPProjection[], tools?: ToolManagerInterface): void {
-		// Read here rather than at each caller, because each abort below dispatches `toolchange`
+		// Read here rather than at each caller, because each following abort dispatches `toolchange`
 		// synchronously into listeners that can destroy this handle: one door, one reading, and
 		// a destroyed handle has already taken back every registration itself.
 		if (this.#destroyed) return

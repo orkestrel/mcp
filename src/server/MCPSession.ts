@@ -21,7 +21,7 @@ import { DEFAULT_MCP_SESSION_CAPACITY, DEFAULT_MCP_SESSION_TTL } from './constan
  *   SSE event (`stream.write({ id, data })`). A push with no attached stream is still logged,
  *   so a client that connects (or reconnects with a `Last-Event-ID`) later replays it from the
  *   log. A `write` to a closed stream is a safe no-op (the {@link
- *   `@orkestrel/server`'s `createStream` contract), so a just-disconnected stream that
+ *   `@orkestrel/server`'s `createStream` contract), so a disconnected stream that
  *   has not yet been `detach`ed never throws. A replayed event and the live one carry the
  *   identical id (the log assigns it once).
  *

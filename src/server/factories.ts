@@ -57,7 +57,7 @@ export function createMCPContinuation(secret: TokenSecret): MCPContinuationInter
  * (the shape the stdio and WebSocket server transports already implement) onto the
  * environment-agnostic {@link import('@orkestrel/mcp').MCPTransportInterface} port — what
  * {@link createStdioServer} and {@link createWebSocketServer} pipe through `bindServer`, so
- * the request/reply/error pump those factories used to hand-roll identically now lives once
+ * the request/reply/error pump those factories used to hand-roll identically lives once
  * in the core binder. {@link import('@orkestrel/mcp').createDuplexClientTransport} adapts the
  * same contracts the other way.
  *
@@ -206,7 +206,7 @@ export function createMCPRoutes<TState = unknown>(
  *   as a frame — a notification sends nothing, invalid JSON or an invalid request is answered
  *   with `-32700` or `-32600`, and a stray response or a malformed notification is not answered.
  *   A transport, `dispatch`, or
- *   `send` fault surfaces on `mcp.emitter`'s `error` event rather than escaping the (async)
+ *   `send` fault surfaces on `mcp.emitter`'s `error` event rather than propagating out of the (async)
  *   message pump.
  * - **Closes on the spine's `stop`.** It holds every socket it claimed and, on `options.emitter`'s
  *   `stop` event, closes each one with the RFC 6455 close handshake, so the spine's drain settles
@@ -396,7 +396,7 @@ export function createStdioClientTransport(
  * a defined response is written back as a newline-terminated line — a notification
  * writes nothing, invalid JSON or an invalid request is answered with `-32700` or `-32600`, and a
  * stray response or a malformed notification is not answered. A transport, `dispatch`, or `send` fault surfaces on
- * `mcp.emitter`'s `error` event rather than escaping the (async) message pump.
+ * `mcp.emitter`'s `error` event rather than propagating out of the (async) message pump.
  *
  * @param mcp - The transport-agnostic {@link MCPDispatcherInterface} to expose over stdio
  * @param options - Optional injectable `input` / `output` streams; see
@@ -411,7 +411,7 @@ export function createStdioClientTransport(
  * import { createToolManager } from '@orkestrel/tool'
  *
  * const mcp = createMCPServer({ identity: { name: 'docs', version: '1.0.0' }, tools: createToolManager() })
- * // An MCP client now connects over this process's stdio:
+ * // An MCP client connects over this process's stdio:
  * createStdioServer(createMCPLegacy(mcp)).start() // answers `initialize` too; pass `mcp` alone for modern-only
  * ```
  */

@@ -95,7 +95,7 @@ export class MCPProgressReporter implements MCPProgressOwnerInterface {
 			this.#requireSoleConsumer()
 			const waiter = Promise.withResolvers<void>()
 			// The factory is the only caller-reachable code in the loop, and both ways out of the
-			// iteration lie past it: the exit below and the park beneath that. So the door runs
+			// iteration lie past it: the following exit and the park beneath that. So the door runs
 			// here, ahead of both, rather than on the parking path alone — a hook that fills the
 			// slot AND parks a rival would otherwise send this take out of the loop to consume an
 			// item the rival is owed, putting two live consumers on a one-consumer handoff.
@@ -137,7 +137,7 @@ export class MCPProgressReporter implements MCPProgressOwnerInterface {
 	}
 
 	// Reject a report that enters, or reaches its final check, while stopped or still holding an
-	// unconsumed slot. Both doors run the same rule, so hostile work between them cannot pass one
+	// unconsumed slot. Both doors run the same rule, so interleaved work between them cannot pass one
 	// door on a state the other already refused.
 	#requireIdle(): void {
 		if (this.#stopped) throw new Error('Progress reporter is stopped')
@@ -147,7 +147,7 @@ export class MCPProgressReporter implements MCPProgressOwnerInterface {
 	}
 
 	// Reject a take that enters, re-enters the wait, or reaches its final check, while stopped or
-	// while another consumer already holds the waiter. Every door runs the same rule, so hostile
+	// while another consumer already holds the waiter. Every door runs the same rule, so interleaved
 	// work between them cannot pass one door on a state another already refused.
 	#requireSoleConsumer(): void {
 		if (this.#stopped) throw new Error('Progress reporter is stopped')

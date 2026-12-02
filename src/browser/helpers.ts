@@ -127,7 +127,7 @@ export function webMCPToTool(registered: WebMCPRegisteredTool): ToolDefinition {
  * Determines whether two WebMCP descriptors advertise the same tool to the registry.
  *
  * @remarks
- * The reading `ModelContextInterface.publish` reconciles a name against once the manager's
+ * The reading `ModelContextInterface.publish` reconciles a name against after the manager's
  * tool has changed under it: equal descriptors leave the live registration standing, because
  * execution routes through the manager by name, and anything else releases it and registers
  * the new one.

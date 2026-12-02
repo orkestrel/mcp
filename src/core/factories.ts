@@ -216,7 +216,7 @@ export function createHTTPClientTransport(
 /**
  * Adapts an {@link MCPTransportInterface} (the environment-agnostic duplex message
  * channel) into a {@link MCPMessageTransportInterface} — the additive bridge that lets
- * `createMCPClient` run over the new port without any change to `MCPClient`'s
+ * `createMCPClient` run over the duplex port without any change to `MCPClient`'s
  * existing shape.
  *
  * @remarks

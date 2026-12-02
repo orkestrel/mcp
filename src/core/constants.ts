@@ -250,7 +250,7 @@ export const DEFAULT_MCP_CACHE_TTL = 60_000
  * memory; 64 keys admits `_meta`'s reserved keys plus many extensions, and bounds a produced
  * result's breadth by the same leaf; 128 concurrent streams admits a busy service while
  * bounding retained producers; depth 32 admits ordinary JSON documents while rejecting
- * stack-hostile nesting. Frozen so callers cannot alter the defaults observed by later
+ * stack-exhausting nesting. Frozen so callers cannot alter the defaults observed by later
  * servers.
  */
 export const DEFAULT_MCP_LIMITS = Object.freeze({
@@ -295,7 +295,7 @@ export const JSONRPC_SERVER_ERROR = -32000
 
 // MCP CLIENT defaults — the identity an `MCPClient` reports in the `initialize`
 // handshake (`clientInfo`) and the per-request deadline, when the caller supplies
-// none. The egress mirror of the server's protocol-version constants above.
+// none. The egress mirror of the server's earlier protocol-version constants.
 
 /**
  * Supplies the default client name reported in the MCP `initialize` handshake

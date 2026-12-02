@@ -37,7 +37,7 @@ import type { MCPStream, MCPStreamControllerInterface } from './types.js'
  * const closure = new AbortController()
  * const stream = new MCPStreamController(source, closure.signal, closure)
  * const first = await stream.next() // one notification
- * stream.stop() // ends the exchange now, however long the producer takes to notice
+ * stream.stop() // ends the exchange immediately, however long the producer takes to notice
  * ```
  */
 export class MCPStreamController implements MCPStreamControllerInterface {
@@ -74,8 +74,8 @@ export class MCPStreamController implements MCPStreamControllerInterface {
 	 * @remarks
 	 * At most one read is outstanding against the source at a time, and a rival read is
 	 * refused rather than queued: two live consumers on one held-open answer would split a
-	 * sequence neither of them could reassemble. A read parked on the producer settles as
-	 * soon as the exchange closes, whatever the producer is doing.
+	 * sequence neither of them could reassemble. A read parked on the producer settles when
+	 * the exchange closes, whatever the producer is doing.
 	 *
 	 * @returns The next notification, or the terminal response as the iteration's `return`
 	 * @throws The abort reason when the request ended, or the source's own failure
@@ -150,7 +150,7 @@ export class MCPStreamController implements MCPStreamControllerInterface {
 	 * with one statement covering the normal return and every abandoning exit alike.
 	 * Idempotent, and a no-op for an exchange that already ended on its terminal.
 	 *
-	 * @returns Resolves once the exchange has ended
+	 * @returns Resolves after the exchange has ended
 	 */
 	async [Symbol.asyncDispose](): Promise<void> {
 		this.stop()
@@ -203,7 +203,7 @@ export class MCPStreamController implements MCPStreamControllerInterface {
 		this.#closure.abort()
 	}
 
-	// The answer a read gets once the exchange is over: the terminal it ended on, or the
+	// The answer a read gets after the exchange is over: the terminal it ended on, or the
 	// reason it ended without one.
 	#exhausted(): IteratorResult<JSONRPCNotification, JSONRPCResponse> {
 		const terminal = this.#terminal

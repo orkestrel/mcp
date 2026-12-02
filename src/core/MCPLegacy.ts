@@ -109,7 +109,7 @@ export class MCPLegacy implements MCPDispatcherInterface {
 			return JSON.stringify(buildJSONRPCError(null, JSONRPC_INVALID_REQUEST, 'Invalid Request'))
 		}
 		// `parseJSON` is the declared JSON boundary: unparsable text answers `undefined`, which
-		// the invocation check below forwards along with every other shape this layer does not
+		// the following invocation check forwards along with every other shape this layer does not
 		// translate — so the boundary needs no branch of its own.
 		const parsed = parseJSON(message)
 		if (isModernRequest(parsed) || !isJSONRPCInvocation(parsed)) {

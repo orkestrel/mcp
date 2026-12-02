@@ -105,7 +105,7 @@ import {
  * @remarks
  * The protocol's empty `elicitation` object is the implicit form-only declaration.
  * A non-empty declaration must carry a record-valued `form` member; URL-only support
- * does not authorize a form request. Total over hostile input.
+ * does not authorize a form request. Total over untrusted input.
  *
  * @param value - The client capability record to inspect
  * @returns True if form-mode elicitation is declared; false otherwise
@@ -143,7 +143,7 @@ export function supportsFormElicitation(value: unknown): boolean {
  * `roots`, a form elicitation to what {@link supportsFormElicitation} accepts, and a
  * URL-mode elicitation to a record-valued `elicitation.url`. A request this package cannot
  * recognize needs nothing, because {@link import('./validators.js').isMCPInputRequestMap}
- * has already refused the round it would have travelled in. Total over hostile input.
+ * has already refused the round it would have travelled in. Total over untrusted input.
  *
  * The `elicitation` value names the arm the round needs, so a client can act on the refusal
  * by declaring exactly what the payload asks for. A missing URL arm answers `{ url: {} }`, a
@@ -209,7 +209,7 @@ export function computeMissingCapabilities(
  *
  * A client declares this per request. Nothing here consults a session, because the modern
  * revision is stateless and a capability declared once at connect time says nothing about
- * the request in hand. Total over hostile input.
+ * the request in hand. Total over untrusted input.
  *
  * @param value - The client capability record to inspect
  * @returns True if the tasks extension is declared as the schema's empty object; false otherwise
@@ -931,7 +931,7 @@ export function buildToolCall(
  *
  * The resolved signal is the request's lifetime, which is strictly wider than the
  * caller's: it composes the caller's signal, when there is one, with the `lifetime`
- * dispatch owns and aborts once the answer this request produced is finished. That is
+ * dispatch owns and aborts after the answer this request produced is finished. That is
  * what wakes a stream producer parked on an event that will never arrive after its
  * consumer walked away — a caller-only signal would leave it parked forever.
  *
@@ -1451,7 +1451,7 @@ export function decodeBoundedMessage(
  * @remarks
  * The one inbound fold every message-carrying transport in this package runs: parse the frame,
  * narrow it with `parseJSONRPCMessage`, emit `message` for a well-formed
- * {@link JSONRPCMessage}, and emit `error` for anything else. Total — an adversarial frame
+ * {@link JSONRPCMessage}, and emit `error` for anything else. Total — a malformed or untrusted frame
  * produces an `error` emission and never a throw.
  *
  * The failures report differently on purpose. Unparsable text emits {@link buildParseFault}
@@ -1803,7 +1803,7 @@ export function extractHeaderAnnotations(
  * does not reach, and a schema that is not a record at all. An empty list is the valid answer
  * for a schema carrying no annotation.
  *
- * Total — never throws, and a cyclic or stack-hostile schema is refused rather than followed.
+ * Total — never throws, and a cyclic or stack-exhausting schema is refused rather than followed.
  *
  * @param schema - The tool's advertised `inputSchema`
  * @returns The declared projections, or `undefined` when the definition is invalid
@@ -1990,7 +1990,7 @@ export function readCancelledId(message: JSONRPCMessage): JSONRPCId | undefined 
  *
  * @param stream - The controlled serialized held-open result to write out and then end
  * @param transport - The duplex channel to write each message to
- * @returns Resolves once the terminating response has been sent and the exchange has ended
+ * @returns Resolves after the terminating response has been sent and the exchange has ended
  *
  * @example
  * ```ts

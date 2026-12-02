@@ -6,7 +6,7 @@ import { MCPError } from './errors.js'
 
 /**
  * Owns one negotiation, the close still owed for the transport it opened, and the output
- * schemas its latest tool listing declared.
+ * schemas its most recent tool listing declared.
  */
 export class MCPConnection {
 	readonly #transport: MCPMessageTransportInterface

@@ -29,7 +29,7 @@ import { dispatchLines, extractLines, writeLine } from '../helpers.js'
  * - **`close()`** removes this transport's input and output subscriptions, rejects every
  *   pending send, and fires its `close`
  *   event (idempotent). It pauses the input only when the caller was not already reading
- *   it at `start` (`readableFlowing !== true`) and no `data` listener remains once this
+ *   it at `start` (`readableFlowing !== true`) and no `data` listener remains after this
  *   transport's own is removed — so a process holding `process.stdin` can exit, and a
  *   caller's own flow is never stopped underneath it. The transport preserves flowing versus
  *   non-flowing state and restores every caller-owned listener. A Node stream that had never been

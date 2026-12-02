@@ -22,11 +22,12 @@ import type { ToolCall, ToolInterface, ToolManagerInterface, ToolResult } from '
  * Represents one modern MCP result — the open contract every dated-revision result satisfies.
  *
  * @remarks
- * The dated schema requires a `resultType` on every modern result and leaves the
- * rest of the object open, so this contract does the same: `resultType` is a string
- * rather than a closed union because the protocol keeps issuing new ones (`task`
- * alongside `complete` and `input_required`), and the index signature is the
- * schema's own openness rather than a gap in this package's knowledge.
+ * Transliterates the MCP `2026-07-28` wire protocol `Result` schema (`resultType`, `_meta`),
+ * keeping `resultType` verbatim. That schema requires a `resultType` on every modern result and
+ * leaves the rest of the object open, so this contract does the same: `resultType` is a string
+ * rather than a closed union because the protocol keeps issuing additional ones (`task`
+ * alongside `complete` and `input_required`), and the index signature is the schema's own
+ * openness rather than a gap in this package's knowledge.
  *
  * Concrete results — {@link MCPCallResult}, {@link MCPDiscoverResult},
  * {@link MCPListResult}, {@link MCPPromptListResult}, {@link MCPPromptGetResult},
@@ -38,7 +39,8 @@ import type { ToolCall, ToolInterface, ToolManagerInterface, ToolResult } from '
  */
 export interface MCPResult {
 	/**
-	 * Names the result's protocol discriminator (`'complete'`, `'input_required'`, or a later value).
+	 * Names the MCP `2026-07-28` wire protocol `resultType` discriminator (`'complete'`,
+	 * `'input_required'`, or a later revision value).
 	 */
 	readonly resultType: string
 	/** Carries open modern protocol metadata, including reserved namespaced keys. */
@@ -51,8 +53,9 @@ export interface MCPResult {
  * method switch.
  *
  * @remarks
- * The legacy revision has no result-discriminator concept, so a legacy result
- * carries no `resultType`. That absence is the whole distinction, which is why it is
+ * Legacy revisions (`2025-11-25` and `2025-06-18`) have no result-discriminator concept, so a
+ * legacy result carries no `resultType` (the discriminator field introduced by the MCP `2026-07-28`
+ * wire protocol `Result` schema). That absence is the whole distinction, which is why it is
  * declared `never` rather than optional: an {@link MCPResult} is not assignable
  * here, this type is not assignable to {@link MCPResult}, and
  * `result.resultType === undefined` narrows an `MCPResult | MCPLegacyResult` union to the
@@ -61,7 +64,7 @@ export interface MCPResult {
  * This arm exists only for the optional legacy server decorator and client transport adapter.
  */
 export interface MCPLegacyResult {
-	/** Forbids this member; the legacy revision has no result discriminator. */
+	/** Forbids the MCP `2026-07-28` wire protocol `resultType` field; legacy revisions have no result discriminator. */
 	readonly resultType?: never
 	readonly [key: string]: unknown
 }
@@ -555,8 +558,11 @@ export type MCPInputResponseMap = Readonly<Record<string, MCPInputResponse>>
  * or both.
  *
  * @remarks
- * The union enforces the protocol's at-least-one-of rule at the type boundary:
- * every value has `inputRequests`, `requestState`, or both.
+ * Transliterates the MCP `2026-07-28` wire protocol `input_required` result schema
+ * (`resultType: 'input_required'`, `inputRequests`, `requestState`, `_meta`), keeping those wire
+ * field names and the `'input_required'` discriminant verbatim. The union enforces the protocol's
+ * at-least-one-of rule at the type boundary: every value has `inputRequests`, `requestState`, or
+ * both.
  */
 export type MCPInputResult =
 	| {
@@ -757,8 +763,8 @@ export type MCPExecutionHandler = (
 	context: MCPExecutionContext,
 ) => ToolResult | MCPCallResult | Promise<ToolResult | MCPCallResult>
 
-// THE TASKS EXTENSION — a `tools/call` policy, beside the input
-// mechanism and the execution handler above. A TASK is a durable operation that
+// THE TASKS EXTENSION — a `tools/call` policy, beside the preceding input
+// mechanism and execution handler. A TASK is a durable operation that
 // OUTLIVES the request that created it: the server answers `resultType: 'task'`
 // immediately, and the client comes back for the outcome later.
 //
@@ -769,14 +775,14 @@ export type MCPExecutionHandler = (
 // as its own dated snapshot rather than as a change to this one.
 //
 // The whole of it is CONSUMER-OWNED. This package decides one thing — whether the
-// call in hand is deferred — and otherwise carries requests to the manager below
+// call in hand is deferred — and otherwise carries requests to the underlying manager
 // and its answers back: `tasks/get` reports a snapshot, `tasks/update` forwards
 // responses verbatim, `tasks/cancel` forwards an advisory ask.
 // It stores no task, runs no timer, and derives no status, because a durable
 // operation outlives the process that answered the request and MCP has no durable
 // place to keep one. Read that as the contract it is: everything a task does
 // between creation and its terminal status happens somewhere this package cannot
-// see, so every obligation the extension states lands on the manager below rather
+// see, so every obligation the extension states lands on the underlying manager rather
 // than on the server.
 
 /**
@@ -930,7 +936,7 @@ export type MCPTaskResult = MCPTask & {
  * It carries no cancellation signal, and that absence is deliberate rather than an
  * omission. The signal on the accompanying {@link MCPMethodOptions} is the request's
  * lifetime, and a deferred request ends the moment its `resultType: 'task'` answer is
- * written — a transport aborts it as soon as the response body is flushed. A manager
+ * written — a transport aborts it when the response body flushes. A manager
  * that plumbs `options.signal` into the task's work therefore loses every task it
  * creates, milliseconds after creating it, and the loss looks exactly like a client
  * that disconnected. Use `options.signal` for work that must finish before the
@@ -1214,10 +1220,16 @@ export interface MCPPromptPage extends MCPPaginationResult {
 /**
  * Represents the parameters `resources/read` accepts — a concrete `uri` plus the optional
  * multi-round continuation carriers.
+ *
+ * @remarks
+ * Transliterates the MCP `2026-07-28` wire protocol `ReadResourceRequestParams` schema (`uri`,
+ * `inputResponses`, `requestState`), keeping `inputResponses` and `requestState` verbatim.
  */
 export interface MCPResourceReadParams {
 	readonly uri: string
+	/** Carries client answers transliterated from the MCP `2026-07-28` `inputResponses` wire field. */
 	readonly inputResponses?: Readonly<Record<string, unknown>>
+	/** Carries the opaque continuation token transliterated from the MCP `2026-07-28` `requestState` wire field. */
 	readonly requestState?: string
 }
 
@@ -1226,7 +1238,9 @@ export interface MCPResourceReadParams {
  * values and multi-round continuation carriers.
  *
  * @remarks
- * Argument values are strings by contract, which is what the prompt wire shape requires.
+ * Transliterates the MCP `2026-07-28` wire protocol `GetPromptRequestParams` schema (`name`,
+ * `arguments`, `inputResponses`, `requestState`), keeping `inputResponses` and `requestState`
+ * verbatim. Argument values are strings by contract, which is what the prompt wire shape requires.
  */
 export interface MCPPromptGetParams {
 	readonly name: string
@@ -1819,7 +1833,7 @@ export interface MCPStreamControllerInterface extends MCPStream {
 	 * exchange that already ended is not reopened by being disposed. If disposal rejects, the
 	 * exchange has already been released; a failure may report cleanup, never prevent it.
 	 *
-	 * @returns Resolves once the exchange has ended
+	 * @returns Resolves after the exchange has ended
 	 */
 	[Symbol.asyncDispose](): Promise<void>
 }
@@ -1893,7 +1907,7 @@ export interface MCPTextStreamControllerInterface extends MCPTextStream {
 	 * arm still releases the producer and the request lifetime from its `finally`. If disposal
 	 * rejects, that release has already completed; a failure may report cleanup, never prevent it.
 	 *
-	 * @returns Resolves once the typed exchange has ended
+	 * @returns Resolves after the typed exchange has ended
 	 */
 	[Symbol.asyncDispose](): Promise<void>
 }
@@ -1913,7 +1927,7 @@ export interface MCPTextStreamControllerInterface extends MCPTextStream {
  * `notifications/cancelled`, and a handler acting on one must reach the other request's
  * `AbortController` — which dispatch creates per request, after the notification
  * short-circuit, and publishes to no registry and no member. Admitting a cancellation
- * handler therefore needs a live request-id-to-controller registry — new cross-request
+ * handler therefore needs a live request-id-to-controller registry — dedicated cross-request
  * server state — before the parameter's width ever becomes the obstacle.
  *
  * Answering is not optional either, and that is a runtime rule as well as a type. A handler
@@ -1986,7 +2000,7 @@ export type MCPServerEventMap = {
 	 * to refuse for exceeding its metadata budget exactly as it sees one that passes — an
 	 * observation surface that skipped the refused calls could not be used to account for
 	 * inbound traffic. Only scalars are reported: nothing read out of the request graph
-	 * escapes here, so a listener can never observe a value the ownership seam has not yet
+	 * leaves here, so a listener can never observe a value the ownership seam has not yet
 	 * bounded.
 	 *
 	 * Not every reported invocation arrived from a peer. A modern `tools/call` reaching the
@@ -2021,7 +2035,7 @@ export type MCPServerEventMap = {
 	readonly error: readonly [error: unknown]
 }
 
-/** Configures the hostile-input and live-resource bounds for an MCP server. */
+/** Configures the untrusted-input and live-resource bounds for an MCP server. */
 export interface MCPLimitOptions {
 	/** Bounds the UTF-8 bytes accepted by the raw string boundary. */
 	readonly message?: number
@@ -2080,7 +2094,7 @@ export interface MCPJSONLimitOptions {
  * owns the protected wire round trip. `task` enables the stable Tasks extension: the
  * consumer supplies the durable store and the deferral decision, while MCP owns the
  * capability gate and the `resultType: 'task'` answer. `limit` configures the server's
- * hostile-input and live-subscription bounds; every omitted leaf uses
+ * untrusted-input and live-subscription bounds; every omitted leaf uses
  * {@link DEFAULT_MCP_LIMITS}.
  */
 export interface MCPServerOptions {
@@ -2101,7 +2115,7 @@ export interface MCPServerOptions {
 	/** Holds the optional host-owned prompt and resource-template completion provider. */
 	readonly completion?: MCPCompletionInterface
 	/**
-	 * Holds the optional explicit execution policy above the canonical live tool registry.
+	 * Holds the optional explicit execution policy over the canonical live tool registry.
 	 *
 	 * @remarks
 	 * The default path forwards the request signal and optional caller through
@@ -2145,7 +2159,7 @@ export interface MCPServerOptions {
 	 * snapshot dated 2026-07-28, so the shape this option admits is fixed.
 	 */
 	readonly task?: MCPTaskOptions
-	/** Holds the hostile-input and live-resource bounds; omitted leaves use secure defaults. */
+	/** Holds the untrusted-input and live-resource bounds; omitted leaves use bounded defaults. */
 	readonly limit?: MCPLimitOptions
 }
 
@@ -2357,7 +2371,7 @@ export interface MCPServerInterface extends MCPDispatcherInterface {
  * `closed` reads as an adjective where the naming law asks for a verb, and it is
  * kept: it is a registrar for the port's terminal event, paired with `listen` for
  * the other one, and no verb states that without lying. `close()` is already taken
- * by the imperative on the line below it, `end`/`stop` would read as a second way to
+ * by the imperative on the following line, `end`/`stop` would read as a second way to
  * close, and `onClose` is the `on`-prefixed shape the rules reject outright. The
  * shape that would need no such name is an emitter, which this port deliberately
  * refuses — a carrier this thin is implemented by hand at every host, and one
@@ -2419,7 +2433,7 @@ export type MCPMessageTransportEventMap = {
  * transport delivers each decoded reply through the `message` event. Server bridges
  * use the same carrier for bidirectional WebSocket and stdio channels. The minimal surface is a
  * `start` (open the connection / arm any reader), `send` (write one message),
- * and `close` (tear down). `session` exposes a server-assigned session id once a
+ * and `close` (tear down). `session` exposes a server-assigned session id after a
  * stateful transport has one (`undefined` for the stateless v1) — reserved for the
  * later sessions tier. Concrete transports live in the browser and server environments;
  * the in-process loopback transport in the tests implements the same contract.
@@ -2451,12 +2465,12 @@ export interface MCPMessageTransportInterface {
 	 *
 	 * @remarks
 	 * A `start` that rejects must first release whatever it had already acquired. The
-	 * {@link MCPClientInterface} claims a connection only once `start` resolves, so a rejection
+	 * {@link MCPClientInterface} claims a connection only after `start` resolves, so a rejection
 	 * leaves it holding an error and no claim: a socket, session, or reader the transport opened
 	 * before failing is reachable by nothing the client can call, and no client-side mechanism can
 	 * be added that would reach it.
 	 *
-	 * @returns Resolves once the transport is ready to `send`
+	 * @returns Resolves after the transport is ready to `send`
 	 */
 	start(): Promise<void>
 	/**
@@ -2464,7 +2478,7 @@ export interface MCPMessageTransportInterface {
 	 *
 	 * @remarks
 	 * Each decoded reply is surfaced on the `emitter`'s `message` event — `send`
-	 * itself resolves once the message has been written (and, for a request/response
+	 * itself resolves after the message has been written (and, for a request/response
 	 * transport, its synchronous reply emitted), not when a logical response arrives;
 	 * the {@link MCPClientInterface} awaits the response through its `id` correlation.
 	 *
@@ -2484,7 +2498,7 @@ export interface MCPMessageTransportInterface {
 	 * remarks.
 	 *
 	 * @param message - The message to write to the wire
-	 * @returns Resolves once the message has been sent, and rejects — never throws — when the
+	 * @returns Resolves after the message has been sent, and rejects — never throws — when the
 	 * write fails
 	 */
 	send(message: JSONRPCMessage): Promise<void>
@@ -2506,7 +2520,7 @@ export interface MCPMessageTransportInterface {
 	 * bounds one closed lifetime rather than the object — a transport that reopens on `start`
 	 * arms itself there, and its next `close` ends that connection and emits once for it.
 	 *
-	 * @returns Resolves once the transport is closed
+	 * @returns Resolves after the transport is closed
 	 */
 	close(): Promise<void>
 }
@@ -2697,6 +2711,9 @@ export interface MCPCallOptions {
  * Represents what one remote `tools/call` answered — the arms the dated protocol permits.
  *
  * @remarks
+ * Projects the MCP `2026-07-28` wire protocol `CallToolResult` / `resultType` outcome arms
+ * (`'complete'`, `'task'`, and `'input_required'` through {@link MCPTaskResult} and
+ * {@link MCPInputResult}), keeping `resultType` and those wire discriminants verbatim.
  * The peer chooses the arm, so the caller narrows on `resultType`:
  *
  * - `'complete'` — the call finished. `value` is the tool's own value: the peer's
@@ -2803,7 +2820,7 @@ export interface MCPTaskClientInterface {
 	 * anti-enumeration property — so manufacturing a lookup-miss here would mean matching on
 	 * the peer's message text and publishing a difference the peer refused to publish.
 	 *
-	 * The peer's payload is carried verbatim once it proves well-formed. A modern result's own
+	 * The peer's payload is carried verbatim after it proves well-formed. A modern result's own
 	 * `resultType: 'complete'` and `_meta` stamps therefore ride along on the snapshot, because
 	 * rebuilding the object to drop them would also drop the unrecognized members this
 	 * package deliberately preserves.
@@ -2903,7 +2920,7 @@ export interface MCPTaskClientInterface {
  *   says to ignore it rather than surface it as something a caller might act on.
  * - **Per-request deadline.** A request carrying a deadline races an
  *   `AbortSignal.timeout(timeout)`: a server that never replies rejects that pending
- *   request once the deadline fires. The initial discovery probe and every public request use a
+ *   request after the deadline fires. The initial discovery probe and every public request use a
  *   deadline. An omitted `timeout` selects {@link DEFAULT_MCP_REQUEST_TIMEOUT}; an explicit
  *   timeout applies that deadline to the probe. The client's
  *   wait on the transport's `close` carries that same deadline, because it is the one wait neither
@@ -2960,7 +2977,7 @@ export interface MCPClientInterface {
 	 * ownership: a retained `close` that resolves later discharges it, and one that rejects later
 	 * leaves it owed and closable again.
 	 *
-	 * @returns Resolves once this attempt's handshake completes — the attempt's outcome, not
+	 * @returns Resolves after this attempt's handshake completes — the attempt's outcome, not
 	 * the client's state when the caller resumes, which a racing {@link disconnect} can
 	 * already have cleared
 	 */
@@ -3000,12 +3017,12 @@ export interface MCPClientInterface {
 	 * settles it again: joining the close still running when there is one, issuing a fresh `close`
 	 * when the last one rejected, rather than stranding a connection no path can reach or shutting
 	 * one connection down twice. {@link connected} is
-	 * cleared before the teardown suspends, so it is never true once `disconnect` resolves,
+	 * cleared before the teardown suspends, so it is never true after `disconnect` resolves,
 	 * and {@link version} becomes `undefined` with it. The `disconnect` event fires only where
 	 * this client had announced `connect`, so an attempt torn down before that announcement
 	 * ends silently, and a failed `close` does not withhold it.
 	 *
-	 * @returns Resolves once the teardown has finished and any connection it owned is closed;
+	 * @returns Resolves after the teardown has finished and any connection it owned is closed;
 	 * rejects with the fault when that close failed or never returned
 	 */
 	disconnect(): Promise<void>

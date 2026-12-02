@@ -61,7 +61,7 @@ export class HTTPDisconnect {
 	 *
 	 * @param signal - The incoming request signal
 	 * @param options - Optional keepalive `interval` in milliseconds; an invalid value falls back
-	 *   to {@link DEFAULT_MCP_KEEPALIVE_INTERVAL}, and one above Node's timer maximum clamps to it
+	 *   to {@link DEFAULT_MCP_KEEPALIVE_INTERVAL}, and one exceeding Node's timer maximum clamps to it
 	 */
 	constructor(signal: AbortSignal, options?: MCPKeepaliveOptions) {
 		// `sanitizeBudget` rejects `NaN`, `Infinity`, a negative, and a fractional value; `0` is a
@@ -114,7 +114,7 @@ export class HTTPDisconnect {
 		this.#timer = setInterval(() => {
 			if (stream.closed) {
 				// A close observed while `reader.read()` is still outstanding is the graceful
-				// `end()` drain window. The read itself will release once it observes the terminal.
+				// `end()` drain window. The read itself will release after it observes the terminal.
 				if (!this.#pulling) this.#abort()
 			} else stream.comment(SSE_KEEPALIVE_COMMENT)
 		}, this.#interval)

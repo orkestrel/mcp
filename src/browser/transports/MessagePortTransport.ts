@@ -4,7 +4,7 @@ import { isString } from '@orkestrel/contract'
 
 /**
  * Carries the Model Context Protocol over a native `MessagePort` from the browser face — a
- * {@link MCPTransportInterface}, the genuinely new capability this face adds: MCP over
+ * {@link MCPTransportInterface}, the distinct capability this face adds: MCP over
  * `postMessage`.
  *
  * @remarks

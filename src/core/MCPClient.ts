@@ -135,14 +135,14 @@ import {
  *   guards (no `as`).
  * - **Observable.** The owned `emitter` fires `connect` / `disconnect` /
  *   `notification` / `error`; the emitter isolates a listener throw and routes it to its
- *   `error` handler (the `error` option), so a listener throw can never escape.
+ *   `error` handler (the `error` option), so a listener throw can never propagate out.
  *
  * @example
  * ```ts
  * const client = new MCPClient({ transport, identity: { name: 'agent', version: '1.0.0' } })
  * await client.connect()
  * const tools = await client.tools()
- * agent.context.tools.add(tools) // the remote tools are now the agent's
+ * agent.context.tools.add(tools) // the agent holds the remote tools
  * const outcome = await client.call('search', { query: 'mcp' })
  * if (outcome.resultType === 'complete') use(outcome.value)
  * ```
@@ -482,8 +482,8 @@ export class MCPClient implements MCPClientInterface {
 			abort,
 			subscription: { queue: [], capacity },
 		})
-		// ONE declaration of the subscription shape, and it is `#pending`'s: the literal above
-		// takes its type from the map's value type rather than restating it here. The loop below
+		// ONE declaration of the subscription shape, and it is `#pending`'s: the preceding literal
+		// takes its type from the map's value type rather than restating it here. The following loop
 		// then drives the object the map holds, read back ONCE — `#settle` deletes the entry
 		// before it writes `waiter` / `terminal` / `failure` onto that same object, so a later
 		// read of the map would find nothing and a second literal would be a second shape to
@@ -667,7 +667,7 @@ export class MCPClient implements MCPClientInterface {
 				? undefined
 				: parsed
 		if (owned === undefined) {
-			// An unreadable answer still correlates, so the request it answers settles now instead of
+			// An unreadable answer still correlates, so the request it answers settles immediately instead of
 			// waiting out its deadline for a reply that has already arrived.
 			const correlated = extractMessageId(message)
 			const pending = correlated === undefined ? undefined : this.#pending.get(correlated)
@@ -807,7 +807,7 @@ export class MCPClient implements MCPClientInterface {
 		const report = this.#pending.get(token)?.progress
 		if (report === undefined || !isMCPProgress(params)) return false
 		// The handler is the consumer's, so its throw is contained here and surfaced on the
-		// client's own `error` channel rather than escaping into the transport's delivery.
+		// client's own `error` channel rather than propagating into the transport's delivery.
 		const reported = attempt(() => report(params))
 		if (!reported.success) this.#emitter.emit('error', reported.error)
 		return true
@@ -849,8 +849,8 @@ export class MCPClient implements MCPClientInterface {
 		return outcome.value
 	}
 
-	// One connection owns the attempt that `connect` published. Every
-	// re-ask below asks the same question a suspended negotiation must ask before it writes
+	// One connection owns the attempt that `connect` published. Each following
+	// re-ask asks the same question a suspended negotiation must ask before it writes
 	// anything: is this still the current attempt, or did a `disconnect` supersede it?
 	async #discover(connection: MCPConnection): Promise<MCPDiscoverResult> {
 		try {

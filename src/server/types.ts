@@ -545,7 +545,7 @@ export interface StdioServerInterface {
 /**
  * Represents the result of folding one more chunk of raw stdio bytes into a newline-framed
  * buffer — every complete line extracted (newline-terminated in the wire bytes) plus
- * the trailing partial line carried forward as the new `remainder`.
+ * the trailing partial line carried forward as the next `remainder`.
  *
  * @remarks
  * A plain value record (no behavior) {@link import('./helpers.js').extractLines}

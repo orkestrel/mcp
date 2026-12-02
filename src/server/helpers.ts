@@ -79,7 +79,7 @@ export async function resolveHeaderParameters(
  *
  * @param stream - The controlled held-open answer to write out and then end
  * @param sse - The open SSE stream to write each serialized message onto
- * @returns Resolves once the exchange has ended and the SSE body has been closed
+ * @returns Resolves after the exchange has ended and the SSE body has been closed
  *
  * @example
  * ```ts
@@ -95,8 +95,8 @@ export async function sendEventStream(
 	sse: SSEStreamInterface,
 ): Promise<void> {
 	try {
-		// The inner `finally` is what makes the totality claim above true of the RELEASE too:
-		// a dispose that threw would otherwise escape past the outer catch that swallows the
+		// The inner `finally` is what makes the preceding totality claim true of the RELEASE too:
+		// a dispose that threw would otherwise propagate past the outer catch that swallows the
 		// pump's own faults.
 		try {
 			while (true) {
@@ -246,7 +246,7 @@ export function rejectUnknownSession(): Response {
  * absent target; it is parsed against a placeholder base (only the pathname matters for the upgrade
  * decision) and the `pathname` returned. The upgrade handler compares this against its
  * configured `path` to decide whether to claim the socket. Total — never throws on an
- * adversarial / absent target.
+ * malformed or absent target.
  *
  * @param request - The raw upgrade {@link import('node:http').IncomingMessage}
  * @returns The request's path (the `pathname`, no query), or `'/'` when the target is absent
@@ -265,7 +265,7 @@ export function upgradeRequestPath(request: IncomingMessage): string {
  * Concatenates `buffer` (the carried-forward partial line from the previous call)
  * with `chunk`, splits on `'\n'`, and returns every complete line (a `'\r'` trailing
  * a line, from a CRLF-framed peer, is trimmed) plus the final, possibly-empty
- * fragment as the new `remainder` — the caller threads it back in as the next call's
+ * fragment as the next `remainder` — the caller threads it back in as the next call's
  * `buffer`. A chunk containing no `'\n'` yields no lines and the whole (buffer +
  * chunk) as `remainder`. Pure — no I/O, no instance state.
  *

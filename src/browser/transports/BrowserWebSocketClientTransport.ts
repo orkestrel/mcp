@@ -17,7 +17,7 @@ import { Emitter } from '@orkestrel/emitter'
  *   the host's concern, so this transport carries none of the Node client's
  *   `node:crypto` / `node:http(s)` machinery. A connection failure (the native
  *   `'error'` event while not yet `OPEN`) rejects `start()`.
- * - **Queued sends.** `send` writes each message as one text frame immediately once
+ * - **Queued sends.** `send` writes each message as one text frame immediately after
  *   the socket is `OPEN`; a `send` issued before `'open'` fires (or before `start()`
  *   is even called) is queued and flushed, in order, the moment the socket opens —
  *   so a caller need not await `start()` before calling `send`. A queue rides one
@@ -31,7 +31,7 @@ import { Emitter } from '@orkestrel/emitter'
  *   `deliverMessage` fold (parse, then narrow) — a well-formed {@link JSONRPCMessage}
  *   re-emits on this transport's `message` event; a non-text (binary) frame or a
  *   non-JSON / non-message text frame surfaces on `error` and is dropped (never
- *   throws on adversarial wire input).
+ *   throws on malformed or untrusted wire input).
  * - **`close()`** unsubscribes from the underlying socket, closes it, and fires `close`
  *   (idempotent); the socket's native `close` event (a server-initiated close) fires the
  *   same `close` exactly once total — `close()` first flips the guard, so the native event
@@ -39,7 +39,7 @@ import { Emitter } from '@orkestrel/emitter'
  *   the socket opens resolves the pending `start()` rather than leaving it pending, matching the
  *   Node face. A `send` issued after `close()` rejects (it is never queued), and the
  *   pre-open queue is discarded — by `close()` and by the native `close` event alike — so a
- *   closed transport delivers nothing until a `start()` opens a new connection, and nothing
+ *   closed transport delivers nothing until a `start()` opens another connection, and nothing
  *   the caller handed the abandoned connection rides that one.
  * - **Observable.** Owns the `emitter` ({@link MCPMessageTransportEventMap}); every
  *   emit the emitter isolates a listener throw; `error` is a domain event (a
@@ -57,7 +57,7 @@ export class BrowserWebSocketClientTransport implements MCPMessageTransportInter
 	readonly #url: string
 	readonly #protocols: string | string[] | undefined
 	// Bound once, as fields, so `close` can remove exactly the listeners `#bind` installed: an
-	// inline arrow is a new function on every call and can never be removed by reference.
+	// inline arrow is a distinct function on every call and can never be removed by reference.
 	readonly #frame = (event: MessageEvent<unknown>): void => this.#receive(event.data)
 	readonly #ending = (): void => this.#onClose()
 	readonly #failure = (event: Event): void => this.#emitter.emit('error', event)
@@ -212,7 +212,7 @@ export class BrowserWebSocketClientTransport implements MCPMessageTransportInter
 	// Decode one inbound frame: a non-text (binary) frame is rejected without a throw; a text
 	// frame runs through the shared `deliverMessage` fold. A well-formed message re-emits on
 	// `message`; an unparsable or non-message frame surfaces on `error` and is dropped
-	// (never throws on adversarial wire input).
+	// (never throws on malformed or untrusted wire input).
 	#receive(data: unknown): void {
 		if (!isString(data)) {
 			this.#emitter.emit('error', new Error('non-text WebSocket frame'))

@@ -47,7 +47,7 @@ export class WebSocketServerTransport implements MCPMessageTransportInterface {
 	readonly #emitter: Emitter<MCPMessageTransportEventMap>
 	readonly #socket: NodeWebSocketInterface
 	// Bound once, as fields, so `close` can remove exactly the subscriptions `start` installed:
-	// an inline arrow is a new function on every call and can never be removed by reference.
+	// an inline arrow is a distinct function on every call and can never be removed by reference.
 	readonly #frame = (text: string): void => this.#receive(text)
 	readonly #ending = (): void => this.#onClose()
 	readonly #failure = (error: unknown): void => this.#emitter.emit('error', error)
@@ -110,7 +110,7 @@ export class WebSocketServerTransport implements MCPMessageTransportInterface {
 
 	// One frame through the shared `deliverMessage` fold: a well-formed message re-emits on
 	// `message`; an unparsable or non-message frame surfaces on `error` and is dropped (the
-	// bridge never throws on adversarial wire input).
+	// bridge never throws on malformed or untrusted wire input).
 	#receive(text: string): void {
 		deliverMessage(this.#emitter, text, 'non-JSON-RPC WebSocket frame')
 	}
