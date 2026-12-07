@@ -81,9 +81,17 @@ The schemas a tool advertises when it declares none, and the bounds of a refusal
 
 The call-envelope guard, from [`validators.ts`](../src/core/validators.ts).
 
-| Name         | Kind     | Signature                               | Summary                                                                                                              |
-| ------------ | -------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `isToolCall` | function | `(value: unknown) => value is ToolCall` | Determines whether an unknown value is structurally a `ToolCall`, staying total for malformed and adversarial input. |
+| Name         | Kind  | Signature         | Summary                                                                                                       |
+| ------------ | ----- | ----------------- | ------------------------------------------------------------------------------------------------------------- |
+| `isToolCall` | const | `Guard<ToolCall>` | Determines whether an unknown value is a closed `ToolCall`, staying total for malformed and unexpected input. |
+
+### Contracts
+
+The wire-boundary tool-call contract, from [`contracts.ts`](../src/core/contracts.ts).
+
+| Name               | Kind  | Signature                                                                           | Summary                                                                                                                   |
+| ------------------ | ----- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `toolCallContract` | const | `ContractInterface<Readonly<{ id: string; name: string; arguments: JSONRecord; }>>` | Validates and parses a closed wire-boundary tool call with non-empty `id` and `name` strings and JSON-valued `arguments`. |
 
 ### Helpers
 
@@ -303,11 +311,12 @@ const batch = await tools.execute([
 ])
 ```
 
-`isToolCall` validates the envelope only: the `id`, the `name`, and that `arguments` is a plain
-record. The guard ignores extra fields without reading them. A call carries no execution context.
-The registry reads a call's `id`, `name`, and `arguments` once, applies the same guard to that read,
-and hands the registered tool's door what it read, so an accessor cannot show the guard one value and
-the handler another. The door validates the arguments during execution.
+`isToolCall` validates the closed envelope only: a plain record with exactly non-empty string
+`id` and `name` fields and a plain-record `arguments` field, refusing extra string keys. For wire
+boundaries requiring JSON-only `arguments`, use `toolCallContract`. A call carries no execution
+context. The registry reads a call's `id`, `name`, and `arguments` once, applies `isToolCall` to
+that read, and hands the registered tool's door what it read, so an accessor cannot show the guard
+one value and the handler another. The door validates the arguments during execution.
 
 Execution context travels as a separate argument. This package adds neither the signal nor caller
 identity to definitions, schemas, calls, or results. A handler can explicitly return a context
@@ -602,7 +611,8 @@ registers here unchanged.
 - [`ToolManager.test.ts`](../tests/src/core/tools/ToolManager.test.ts) — insertion order, overwrite and removal lifecycle, definition projection, malformed calls, cancellation, context sharing, and isolated single and batch execution. Event proofs cover registration before `add`, ordered batch additions, the installed replacement during `remove`, `remove` before replacement `add`, synchronous replacement re-entry, a third instance a removal listener installs during a replacement, deletion before `remove`, silent missing names, ordered batch removals, populated and empty `clear` snapshots by identity, emitter destruction after clearing, an empty registry after teardown listeners re-add a tool, sibling delivery during mid-emission destruction, silent additions after destruction, and execution without registry events.
 - [`factories.test.ts`](../tests/src/core/factories.test.ts) — factory construction, working instances, initial registry hooks in publication order, sibling listener isolation, and listener-error forwarding.
 - [`helpers.test.ts`](../tests/src/core/helpers.test.ts) — definition projection: summary preference, omitted optional keys, projected key order, schema identity, title and annotations forwarding, and a fresh object per call; the door's report over parse faults, undeclared keys, unions, faults a union covers, the guard's fast path, and the fault limit; the walk of a path through a schema; the rendered path, list, and form; each refusal line and the bound on the whole text; the read of a call; and the malformed-call failure.
-- [`validators.test.ts`](../tests/src/core/validators.test.ts) — tool-call envelope boundaries: incomplete calls, wrong field types, and non-record arguments.
+- [`validators.test.ts`](../tests/src/core/validators.test.ts) — closed tool-call envelope boundaries: empty `id` or `name`, extra keys, wrong field types, and non-record arguments.
+- [`contracts.test.ts`](../tests/src/core/contracts.test.ts) — wire-boundary tool-call contract validation, `admitValue` fault reporting, extra-key refusal, and JSON-only `arguments` enforcement.
 - [`errors.test.ts`](../tests/src/core/errors.test.ts) — `isToolError` recognition, an `extra` fault in a report, the `cause` option, unrelated-value rejection, and hostile prototype containment.
 
 ## See also
