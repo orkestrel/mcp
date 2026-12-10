@@ -9,11 +9,15 @@ import type {
 } from './types.js'
 import { createInterface } from 'node:readline'
 import {
+	arrayOf,
 	isFunction,
+	isNumber,
 	isObject,
 	isPromiseLike,
 	isRecord,
+	isString,
 	optionalOption,
+	recordOf,
 	requiredOption,
 	resolveOptionFields,
 } from '@orkestrel/contract'
@@ -64,8 +68,9 @@ export class StdioLifetime implements StdioLifetimeInterface {
 	 * @param emitter - The transport emitter that receives `message`, `error`, and `close`
 	 * @param options - The transport options to spawn from, and the optional lifetime it replaces
 	 * @throws {ContractError} When `options` is not a plain record, lacks `transport`, carries a
-	 *   `transport` that is not a record naming a `command`, carries a `predecessor` that is not a
-	 *   lifetime, or names a key this bag does not declare
+	 *   `transport` that is not a record naming a `command` (with `args` an array of strings, `env`
+	 *   a record of strings, `delivery` a number, and no other key), carries a `predecessor` that is
+	 *   not a lifetime, or names a key this bag does not declare
 	 */
 	constructor(
 		emitter: EmitterInterface<MCPMessageTransportEventMap>,
@@ -75,9 +80,20 @@ export class StdioLifetime implements StdioLifetimeInterface {
 			options,
 			{
 				transport: requiredOption(
-					(value): value is StdioClientTransportOptions =>
-						isRecord(value) && typeof value['command'] === 'string',
-					{ limit: 'a record naming a command' },
+					recordOf(
+						{
+							command: isString,
+							args: arrayOf(isString),
+							env: (value): value is Readonly<Record<string, string>> =>
+								isRecord(value) && Object.values(value).every(isString),
+							delivery: isNumber,
+						},
+						['args', 'env', 'delivery'],
+					),
+					{
+						limit:
+							'a record naming a command, with optional string args, string env values, and a numeric delivery',
+					},
 				),
 				predecessor: optionalOption(
 					(value): value is StdioLifetimeInterface =>

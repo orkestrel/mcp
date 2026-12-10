@@ -1633,8 +1633,14 @@ export async function refreshTools(
 	const requested = attempt(() => client.tools())
 	if (!requested.success) return { installed, collisions, failures: [requested.error] }
 	const outcome = await requested.value.then(
-		(snapshot) => ({ success: true as const, snapshot }),
-		(error: unknown) => ({ success: false as const, error }),
+		(snapshot): { readonly success: true; readonly snapshot: typeof snapshot } => ({
+			success: true,
+			snapshot,
+		}),
+		(error: unknown): { readonly success: false; readonly error: unknown } => ({
+			success: false,
+			error,
+		}),
 	)
 	if (!outcome.success) return { installed, collisions, failures: [outcome.error] }
 	const snapshot = outcome.snapshot

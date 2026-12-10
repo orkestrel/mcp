@@ -117,4 +117,38 @@ describe('StdioLifetime', () => {
 			expect(() => Reflect.construct(StdioLifetime, [emitter, refusal])).toThrow(ContractError)
 		}
 	})
+
+	it('refuses a transport whose optional fields are malformed at construction', () => {
+		const emitter = createEmitter<MCPMessageTransportEventMap>()
+		const command = process.execPath
+		const refusals: readonly unknown[] = [
+			{ command, args: 'x' },
+			{ command, args: ['a', 1] },
+			{ command, args: { length: 1, 0: 'a' } },
+			{ command, args: undefined },
+			{ command, env: 'KEY=value' },
+			{ command, env: { KEY: 1 } },
+			{ command, delivery: '5' },
+			{ command, extra: true },
+			{ command: 1 },
+		]
+		for (const transport of refusals) {
+			expect(() => Reflect.construct(StdioLifetime, [emitter, { transport }])).toThrow(
+				ContractError,
+			)
+		}
+	})
+
+	it('admits a transport that carries every optional field well formed', () => {
+		const lifetime = new StdioLifetime(createEmitter<MCPMessageTransportEventMap>(), {
+			transport: {
+				command: process.execPath,
+				args: ['-e', CHILD_SCRIPT],
+				env: { KEY: 'value' },
+				delivery: 0,
+			},
+		})
+		expect(lifetime.child).toBeUndefined()
+		expect(lifetime.closed).toBe(false)
+	})
 })
