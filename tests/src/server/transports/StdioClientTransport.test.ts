@@ -14,6 +14,7 @@ import { DEFAULT_MCP_DELIVERY, MCP_STDIO_GRACE, StdioClientTransport } from '@sr
 import {
 	STDIO_CLOSE_SCRIPT,
 	STDIO_FRAME_SCRIPT,
+	CHILD_SCRIPT,
 	DEAF_CHILD_SCRIPT,
 	BURST_FIRST,
 	BURST_SECOND,
@@ -404,12 +405,23 @@ describe('StdioClientTransport — drives a real child process over stdio', () =
 		await transport.close()
 	})
 
-	it('joins the predecessor teardown while a replacement is waiting to open', async () => {
-		const transport = spawnClient()
+	it('closes a replacement waiting on its predecessor without spawning a child', async () => {
+		const scratch = createScratch()
+		const log = join(scratch.path, 'spawns')
+		// Each spawned child appends one byte to the log before it serves, so the log length counts spawns.
+		const transport = new StdioClientTransport({
+			command: process.execPath,
+			args: [
+				'-e',
+				`require('node:fs').appendFileSync(process.env.MCP_SPAWN_LOG, 'x');${CHILD_SCRIPT}`,
+			],
+			env: { MCP_SPAWN_LOG: log },
+		})
 		const closes = new MCPFixtureCell(0)
 		transport.emitter.on('close', () => (closes.value += 1))
 		try {
 			await transport.start()
+			await waitForCondition('the first child records its spawn', () => scratch.has('spawns'))
 			const tearing = transport.close()
 			const opening = transport.start()
 			const joining = transport.close()
@@ -419,7 +431,34 @@ describe('StdioClientTransport — drives a real child process over stdio', () =
 			await joining
 			await tearing
 			expect(closes.value).toBe(1)
+			await expect(transport.send(createJSONRPCRequest())).rejects.toThrow(
+				/^stdio transport is not connected$/,
+			)
 
+			await transport.close()
+			expect(closes.value).toBe(1)
+			// A replacement closed before it started must not spawn: only the first child ever ran.
+			await waitForDelay(CLOSE_SLACK)
+			expect(scratch.read('spawns')).toBe('x')
+		} finally {
+			await transport.close()
+			await destroyScratch(scratch)
+		}
+	})
+
+	it('permits a later start after a replacement closed before it started', async () => {
+		const transport = spawnClient()
+		const closes = new MCPFixtureCell(0)
+		transport.emitter.on('close', () => (closes.value += 1))
+		try {
+			await transport.start()
+			const tearing = transport.close()
+			const opening = transport.start()
+			const joining = transport.close()
+			await Promise.all([tearing, opening, joining])
+
+			await transport.start()
+			await transport.send(createJSONRPCRequest({ method: 'ping', id: 1 }))
 			await transport.close()
 			expect(closes.value).toBe(2)
 		} finally {
@@ -907,7 +946,7 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 		}
 	}, 30_000)
 
-	it('leaves the replacement an error listener began closable behind a close listener close()', async () => {
+	it('closes the replacement an error listener began when a close listener close() lands first', async () => {
 		const scratch = createScratch()
 		const transport = spawnDescendantStderrClient(scratch)
 		const arrived = new Promise<JSONRPCMessage>((resolve) => {
@@ -921,11 +960,10 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 		})
 		transport.emitter.on('close', () => {
 			ends.value += 1
-			// This `close()` lands in the gap between the report's barrier and the replacement the
-			// parked `start()` above has not installed yet. The lifetime is closed and no barrier is
-			// assigned, so it returns directly and leaves nothing behind — a barrier left here would
-			// become the answer a LATER `close()` resolves through, over a live replacement it then
-			// never tears down.
+			// This `close()` lands while the replacement the parked `start()` above installed still
+			// waits on its predecessor. It marks that replacement closed at once, so the replacement
+			// spawns no child once the predecessor ends, and no `close` event follows the one this
+			// listener is answering.
 			joining.value ??= transport.close()
 		})
 		const pid = new MCPFixtureCell<number | undefined>(undefined)
@@ -942,9 +980,13 @@ describe('StdioClientTransport — the retained stderr tail', () => {
 			await requireValue(restarting.value)
 			await requireValue(joining.value)
 
-			// The replacement is a live child, so this close runs a real teardown and reports it.
+			// The replacement was closed before it started: it holds no child and reports nothing more.
 			await transport.close()
-			expect(ends.value).toBe(2)
+			expect(ends.value).toBe(1)
+			expect(transport.evidence).toContain(DESCENDANT_EARLY)
+			await expect(transport.send(createJSONRPCRequest())).rejects.toThrow(
+				/^stdio transport is not connected$/,
+			)
 		} finally {
 			await transport.close()
 			killDescendant(pid.value)

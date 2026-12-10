@@ -77,6 +77,7 @@ export class StdioServerTransport implements MCPMessageTransportInterface {
 		return true
 	}
 
+	/** Arms the stream subscriptions that turn input chunks into `message` events. */
 	async start(): Promise<void> {
 		// Arm the stream subscriptions once: an input chunk decodes to `message`, the input's
 		// close bridges to this transport's `close`. Idempotent — a second `start` is a no-op
@@ -120,6 +121,7 @@ export class StdioServerTransport implements MCPMessageTransportInterface {
 		}
 	}
 
+	/** Releases the stream subscriptions, rejects pending sends, and emits `close` once. */
 	async close(): Promise<void> {
 		if (this.#closed) return
 		this.#closed = true

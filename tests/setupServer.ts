@@ -4334,20 +4334,6 @@ export const MODULES = Object.freeze({
 	'@orkestrel/mcp/browser': 'src/browser',
 	'@orkestrel/mcp/server': 'src/server',
 })
-/**
- * Declarations deliberately kept out of the barrel, as `computeSymbolKey` strings.
- *
- * A class that one-class-per-file evicted from its single consumer cannot become a
- * local, so it stays exported without being public. Naming it here is what makes that
- * intentional rather than forgotten — and the assertion that follows it fails when a name
- * here stops being stranded, so the list cannot rot.
- */
-export const INTERNAL: readonly string[] = Object.freeze([
-	'class HTTPLifetime',
-	'class MCPConnection',
-	'class MCPLegacySession',
-	'class StdioLifetime',
-])
 
 /** Describes source modules that own removable legacy server ingress. */
 export const LEGACY_OWNERS = Object.freeze([

@@ -76,6 +76,7 @@ export class MCPLegacy implements MCPDispatcherInterface {
 		return this.#options.dispatcher.limit
 	}
 
+	/** Translates one legacy invocation onto the modern dispatcher and its answer back. */
 	dispatch(
 		request: JSONRPCRequest,
 		options?: MCPDispatchOptions,
@@ -98,6 +99,7 @@ export class MCPLegacy implements MCPDispatcherInterface {
 		return this.#legacy(invocation, options)
 	}
 
+	/** Parses one text message, dispatches it through the legacy layer, and serializes the answer. */
 	async handle(
 		message: string,
 		options?: MCPDispatchOptions,

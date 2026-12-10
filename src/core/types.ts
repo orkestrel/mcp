@@ -8,7 +8,7 @@ import type {
 	JSONRPCResponse,
 } from '@orkestrel/jsonrpc'
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
-import type { JSONValue } from '@orkestrel/contract'
+import type { ContractInterface, JSONValue } from '@orkestrel/contract'
 import type { ToolCall, ToolInterface, ToolManagerInterface, ToolResult } from '@orkestrel/tool'
 
 // Wire-modelling types carry protocol field names verbatim. Everywhere the library
@@ -3102,6 +3102,326 @@ export interface MCPClientInterface {
 export interface MCPBindingInterface {
 	/** Detaches the binding without closing its transport. */
 	stop(): void
+}
+
+/**
+ * Owns the request cancellation and the accepted protocol version of one HTTP client transport
+ * lifetime.
+ *
+ * @remarks
+ * One lifetime spans the `start` to `close` of a single connected period of the HTTP client
+ * transport. `signal` aborts every request the lifetime issued when `abort` runs, and `version`
+ * holds the {@link MCPVersion} the peer accepted during that period, so a replacement lifetime
+ * never inherits its predecessor's version or its pending cancellation. The class takes no
+ * constructor input: a fresh lifetime holds a live signal and no version.
+ */
+export interface HTTPLifetimeInterface {
+	/** Holds the signal that aborts every request issued during this lifetime. */
+	readonly signal: AbortSignal
+	/** Holds the protocol version the peer accepted, or `undefined` until one is accepted. */
+	readonly version: MCPVersion | undefined
+	/**
+	 * Records the protocol version the peer accepted during this lifetime.
+	 *
+	 * @remarks
+	 * A later call replaces the earlier value; the caller decides whether a value is supported
+	 * before it records one.
+	 *
+	 * @param version - The protocol version the peer's initialization answer carried
+	 */
+	accept(version: MCPVersion): void
+	/**
+	 * Aborts {@link signal}, ending every request this lifetime issued.
+	 *
+	 * @remarks
+	 * Idempotent: a repeated call aborts nothing further. The accepted `version` stays readable
+	 * afterwards.
+	 */
+	abort(): void
+}
+
+/**
+ * Runs the negotiation one {@link MCPConnectionInterface} owns.
+ *
+ * @remarks
+ * The handler receives the connection it negotiates for and records the outcome on it through
+ * `accept`. A rejection settles the negotiation as failed, and so does a synchronous throw.
+ *
+ * @param connection - The connection the negotiation belongs to
+ * @returns Completion when the negotiation has finished
+ */
+export type MCPNegotiationHandler = (connection: MCPConnectionInterface) => Promise<void>
+
+/**
+ * Configures one {@link MCPConnectionInterface}.
+ *
+ * @remarks
+ * - `negotiator` — the handler the connection starts one microtask after its constructor
+ *   returns. Required.
+ *
+ * The constructor admits the options bag through `resolveOptionFields` (`requiredOption`).
+ *
+ * @throws {ContractError} From the constructor, when the options bag is refused
+ */
+export interface MCPConnectionOptions {
+	readonly negotiator: MCPNegotiationHandler
+}
+
+/**
+ * Owns one modern negotiation, the transport close still owed for it, and the output schemas
+ * its most recent tool listing declared.
+ *
+ * @remarks
+ * A connection is built over the transport the client opened. The negotiation starts one
+ * microtask after the constructor returns, and {@link negotiation} settles with it. The remaining members track the
+ * life of what that negotiation produced: `version` once accepted, `superseded` once a newer
+ * connection replaced it, and `owed` while the client has claimed the transport and not yet
+ * closed it. `adopt` and `output` own the tool-output contracts, compiled on first use so a long
+ * listing costs nothing for a tool that is never called.
+ */
+export interface MCPConnectionInterface {
+	/** Settles when the negotiation this connection started has finished, or rejects with its failure. */
+	readonly negotiation: Promise<void>
+	/** Holds the accepted protocol revision, or `undefined` before acceptance and after supersession. */
+	readonly version: MCPModernVersion | undefined
+	/** Reports whether a revision is accepted. */
+	readonly connected: boolean
+	/** Reports whether the negotiation has finished, whether it succeeded or failed. */
+	readonly settled: boolean
+	/** Reports whether a newer connection replaced this one. */
+	readonly superseded: boolean
+	/** Reports whether the client claimed the transport this connection opened and has not closed it. */
+	readonly owed: boolean
+	/**
+	 * Marks the transport as claimed by the client, so a close is owed until it completes.
+	 *
+	 * @remarks
+	 * The client claims only after the transport's `start` resolved, because a transport whose
+	 * `start` rejected has released whatever it acquired.
+	 */
+	claim(): void
+	/**
+	 * Records the protocol revision the negotiation settled on.
+	 *
+	 * @param version - The accepted modern revision
+	 */
+	accept(version: MCPModernVersion): void
+	/**
+	 * Marks this connection as replaced and clears its accepted revision.
+	 *
+	 * @remarks
+	 * The close still owed is unchanged: a superseded connection that holds a claim stays owed.
+	 */
+	supersede(): void
+	/**
+	 * Supersedes this connection and records that no close is owed for it.
+	 *
+	 * @remarks
+	 * The caller uses this when something else has already ended the transport, so a later
+	 * `close` is not expected to reach it.
+	 */
+	release(): void
+	/**
+	 * Replaces the remembered output schemas with the ones one complete tool listing declared.
+	 *
+	 * @remarks
+	 * A tool the new listing declares no output schema for is afterwards checked against nothing.
+	 * Compilation is deferred to {@link output}.
+	 *
+	 * @param tools - The complete tool listing the server last answered
+	 */
+	adopt(tools: readonly MCPListedTool[]): void
+	/**
+	 * Finds the contract that checks one tool's structured answer.
+	 *
+	 * @remarks
+	 * The contract is compiled from the schema the latest listing declared on the first call for
+	 * that tool and reused for the same schema afterwards.
+	 *
+	 * @param name - The tool's name
+	 * @returns The compiled output contract, or `undefined` when the tool declared no output schema
+	 * @throws {@link MCPError} when the declared schema cannot be compiled, because its answer then
+	 * cannot be checked
+	 */
+	output(name: string): ContractInterface<unknown> | undefined
+	/**
+	 * Closes the transport this connection opened.
+	 *
+	 * @remarks
+	 * Concurrent calls join the close already running instead of starting a second one. A close
+	 * that resolves records that no close is owed; one that rejects leaves it owed.
+	 *
+	 * @returns Resolves after the transport has closed
+	 * @throws The transport's own close failure
+	 */
+	close(): Promise<void>
+}
+
+/**
+ * Records the method of one outstanding legacy request.
+ *
+ * @remarks
+ * {@link MCPLegacySessionInterface.correlate} makes a fresh record per call, and
+ * {@link MCPLegacySessionInterface.correlation} returns that same instance until the session
+ * forgets it. The record's object identity is part of the contract: a caller tells a re-correlated
+ * id from the original one by comparing records.
+ */
+export interface MCPLegacyCorrelation {
+	/** Holds the method the correlated request invoked. */
+	readonly method: string
+}
+
+/**
+ * Owns one legacy handshake and the correlations of its outstanding requests.
+ *
+ * @remarks
+ * The legacy client adapter holds one session between its `start` and `close`. The session
+ * resolves its handshake response exactly once — to the first response claimed or to the first
+ * expiry — and afterwards holds what the accepted handshake answered: the peer's `identity`,
+ * `capabilities`, and `instructions`. Each forwarded request is correlated by id to its method,
+ * so the adapter can recognize the matching answer and refuse one it never asked for. The class
+ * takes no constructor input.
+ */
+export interface MCPLegacySessionInterface {
+	/** Settles with the handshake response the session claimed, or rejects with its expiry. */
+	readonly response: Promise<JSONRPCResponse>
+	/** Holds the peer identity the accepted handshake reported, or `undefined` before acceptance. */
+	readonly identity: MCPIdentity | undefined
+	/** Holds the peer capabilities the accepted handshake reported, or `undefined` before acceptance. */
+	readonly capabilities: MCPServerCapabilities | undefined
+	/** Holds the peer instructions the accepted handshake reported, or `undefined` when none. */
+	readonly instructions: string | undefined
+	/**
+	 * Resolves {@link response} with one response, once.
+	 *
+	 * @param response - The response that answers the handshake
+	 * @returns `true` when this call resolved the handshake, and `false` when an earlier claim or
+	 * expiry already settled it
+	 */
+	claim(response: JSONRPCResponse): boolean
+	/**
+	 * Rejects {@link response} with one failure, once.
+	 *
+	 * @remarks
+	 * A session that is already claimed or expired ignores the call.
+	 *
+	 * @param error - The failure that ends the handshake
+	 */
+	expire(error: unknown): void
+	/**
+	 * Records what the accepted handshake reported.
+	 *
+	 * @param identity - The peer's identity
+	 * @param capabilities - The peer's capabilities
+	 * @param instructions - The peer's instructions, or `undefined` when it sent none
+	 */
+	accept(
+		identity: MCPIdentity,
+		capabilities: MCPServerCapabilities,
+		instructions: string | undefined,
+	): void
+	/**
+	 * Remembers the method of one outstanding request.
+	 *
+	 * @param id - The JSON-RPC id the request was sent with
+	 * @param method - The method that request invoked
+	 */
+	correlate(id: JSONRPCId, method: string): void
+	/**
+	 * Finds the correlation recorded for one request id.
+	 *
+	 * @remarks
+	 * The same object instance comes back until {@link forget} drops it, so a caller can compare
+	 * records by identity. A later `correlate` for the same id produces a distinct record.
+	 *
+	 * @param id - The JSON-RPC id of a response that arrived
+	 * @returns The correlation naming that request's method, or `undefined` when none is recorded
+	 */
+	correlation(id: JSONRPCId): MCPLegacyCorrelation | undefined
+	/**
+	 * Drops the correlation recorded for one request id.
+	 *
+	 * @remarks
+	 * An id with no correlation is a no-op.
+	 *
+	 * @param id - The JSON-RPC id whose correlation ends
+	 */
+	forget(id: JSONRPCId): void
+}
+
+/**
+ * Configures one {@link MCPSubscriptionSourceInterface}.
+ *
+ * @remarks
+ * - `notifications` — the honoured filter the subscription serves: the requested filter
+ *   intersected with the server's supported one. Required.
+ * - `request` — the resolved per-request options, typed {@link MCPMethodOptions}; its `signal`
+ *   ends the subscription and its `caller` reaches the consumer's producer. Required. The key
+ *   names the request whose lifetime the options carry, because `method` means a JSON-RPC method
+ *   name in this package.
+ * - `limit` — the resolved limits that bound each producer frame's size and depth. Required.
+ *
+ * The constructor admits the options bag through `resolveOptionFields` (`requiredOption`).
+ *
+ * @throws {ContractError} From the constructor, when the options bag is refused
+ */
+export interface MCPSubscriptionSourceOptions {
+	readonly notifications: MCPSubscriptionFilter
+	readonly request: MCPMethodOptions
+	readonly limit: Required<MCPLimitOptions>
+}
+
+/**
+ * Owns one subscription producer, its registry listeners, and its unread registry frame.
+ *
+ * @remarks
+ * The source is built over the server's options and one honoured subscription. It opens the
+ * consumer's producer and the tools-registry listeners when its {@link stream} starts, and
+ * releases every one of them when the request's signal aborts. Registry changes coalesce while one
+ * `notifications/tools/list_changed` frame remains unread. Producer frames are owned and matched
+ * against the honoured filter before they reach the stream. The stream carries `undefined` for a
+ * discarded frame so that demand continues through frames the filter rejects.
+ *
+ * @example
+ * ```ts
+ * import { DEFAULT_MCP_LIMITS, MCPSubscriptionSource } from '@orkestrel/mcp'
+ * import { createToolManager } from '@orkestrel/tool'
+ *
+ * const server = {
+ *   identity: { name: 'example', version: '1.0.0' },
+ *   tools: createToolManager(),
+ * }
+ * const source = new MCPSubscriptionSource(server, {
+ *   notifications: { toolsListChanged: true },
+ *   request: { signal: new AbortController().signal },
+ *   limit: DEFAULT_MCP_LIMITS,
+ * })
+ * for await (const notification of source.stream) {
+ *   if (notification === undefined) continue
+ *   source.consume(notification)
+ * }
+ * source.raise()
+ * ```
+ */
+export interface MCPSubscriptionSourceInterface {
+	/** Exposes the demand-driven producer and registry queue, carrying `undefined` for a discarded frame. */
+	readonly stream: ReadableStream<JSONRPCNotification | undefined>
+	/**
+	 * Releases the registry coalescing mark when the consumed frame was this source's own.
+	 *
+	 * @remarks
+	 * A producer frame leaves the mark untouched, so a consumer frame dequeued ahead of the
+	 * registry frame cannot let a second registry frame in behind the one still unread.
+	 *
+	 * @param notification - The notification the consumer took from {@link stream}
+	 */
+	consume(notification: JSONRPCNotification): void
+	/**
+	 * Raises the producer failure the stream recorded, after its queued frames drained.
+	 *
+	 * @throws The error the producer failed with, when it failed while the request was live
+	 */
+	raise(): void
 }
 
 /** Describes a pending operation in the bounded canonical JSON traversal. */

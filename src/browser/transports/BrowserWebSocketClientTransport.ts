@@ -100,6 +100,7 @@ export class BrowserWebSocketClientTransport implements MCPMessageTransportInter
 		return true
 	}
 
+	/** Opens the socket and resolves once the connection is open. */
 	async start(): Promise<void> {
 		// Already connected — a second `connect()` short-circuits in the client, but guard here
 		// too (idempotent open).
@@ -117,6 +118,7 @@ export class BrowserWebSocketClientTransport implements MCPMessageTransportInter
 		})
 	}
 
+	/** Writes one JSON-RPC message as a text frame, queueing it until the socket opens. */
 	async send(message: JSONRPCMessage): Promise<void> {
 		const socket = this.#socket
 		// A closed transport, and a socket the host has already moved past OPEN, each name a
@@ -139,6 +141,7 @@ export class BrowserWebSocketClientTransport implements MCPMessageTransportInter
 		else this.#queue.push(text)
 	}
 
+	/** Closes the socket, drops queued frames, and emits `close` once. */
 	async close(): Promise<void> {
 		if (this.#closed) return
 		this.#closed = true

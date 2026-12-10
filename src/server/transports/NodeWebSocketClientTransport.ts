@@ -105,6 +105,7 @@ export class NodeWebSocketClientTransport implements MCPMessageTransportInterfac
 		return true
 	}
 
+	/** Opens the WebSocket through an HTTP upgrade and arms its subscriptions. */
 	async start(): Promise<void> {
 		// Already connected — a second `connect()` short-circuits in the client, but guard here
 		// too (idempotent open).
@@ -119,6 +120,7 @@ export class NodeWebSocketClientTransport implements MCPMessageTransportInterfac
 		}
 	}
 
+	/** Sends one JSON-RPC message as a text frame on the open socket. */
 	async send(message: JSONRPCMessage): Promise<void> {
 		// The wrapper DROPS a write on a non-open socket and reports nothing, so this transport
 		// answers the closed channel from its own state and the socket's. Resolving would tell the
@@ -135,6 +137,7 @@ export class NodeWebSocketClientTransport implements MCPMessageTransportInterfac
 		socket.send(JSON.stringify(message))
 	}
 
+	/** Closes the socket, cancels an upgrade still on the wire, and emits `close` once. */
 	async close(): Promise<void> {
 		if (this.#closed) return
 		this.#closed = true

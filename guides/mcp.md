@@ -1190,10 +1190,10 @@ in-memory `Map` with capacity + lazy-TTL eviction.
 
 #### Classes
 
-| Name             | Kind  | Signature                                                                    | Summary                                                                                                                                                                                                         |
-| ---------------- | ----- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HTTPDisconnect` | class | `new (signal: AbortSignal, options?: MCPKeepaliveOptions) => HTTPDisconnect` | Composes one incoming HTTP request lifetime with one MCP-owned SSE response lifetime.                                                                                                                           |
-| `MCPSession`     | class | `new (id: string, options?: MCPSessionOptions) => MCPSessionInterface`       | Represents one MCP transport session — the per-session entity a `createMCPSession` middleware owns, keyed by its `id`, carrying the resumable server→client push channel with its bounded replay log folded in. |
+| Name             | Kind  | Signature                                                                             | Summary                                                                                                                                                                                                         |
+| ---------------- | ----- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HTTPDisconnect` | class | `new (signal: AbortSignal, options?: MCPKeepaliveOptions) => HTTPDisconnectInterface` | Composes one incoming HTTP request lifetime with one MCP-owned SSE response lifetime.                                                                                                                           |
+| `MCPSession`     | class | `new (id: string, options?: MCPSessionOptions) => MCPSessionInterface`                | Represents one MCP transport session — the per-session entity a `createMCPSession` middleware owns, keyed by its `id`, carrying the resumable server→client push channel with its bounded replay log folded in. |
 
 _This face declares no `HTTPClientTransport`. It is host-independent and ships from
 `@orkestrel/mcp`; see [Core § Classes](#classes)._
@@ -1242,6 +1242,7 @@ decoders and the response-error builder are host-independent and ship from `@ork
 | `MCPHeaderIssue`              | interface | `{ header, reason, message }`                                                       | Reports one required MCP HTTP header that is absent or disagrees with its server-derived value.                                                                                                                                                                                         |
 | `MCPOriginOptions`            | interface | `{ enabled?, origins? }`                                                            | Configures the protocol-required HTTP `Origin` validation shared by the route and session enforcement sites.                                                                                                                                                                            |
 | `MCPKeepaliveOptions`         | interface | `{ interval? }`                                                                     | Configures the shared SSE keepalive for held-open HTTP responses.                                                                                                                                                                                                                       |
+| `HTTPDisconnectInterface`     | interface | `{ signal, bridge() }`                                                              | Composes one incoming HTTP request lifetime with one MCP-owned SSE response lifetime.                                                                                                                                                                                                   |
 | `MCPCallerHandler`            | type      | `(request: Request, context: RouteContext<string, TState> \| undefined) => unknown` | Extracts consumer-asserted caller context synchronously from an HTTP request after the transport has validated it for dispatch.                                                                                                                                                         |
 | `HTTPHandlerOptions`          | interface | `{ stream?, origin?, keepalive?, caller? }`                                         | Options shared by the MCP Streamable-HTTP POST handler and route factory.                                                                                                                                                                                                               |
 | `HTTPTransportOptions`        | interface | `{ path? }`                                                                         | Options for `createMCPRoutes` — the mount path plus the shared POST-handler options. `createMCPRoutes` is stateless; sessions are a separate middleware (`createMCPSession`), composed with `server.use`.                                                                               |
@@ -1510,10 +1511,11 @@ const tools = await client.tools()
 
 #### Classes
 
-| Name                   | Kind  | Signature                                                                                           | Summary                                                                                                                                                                                                                                                                                                |
-| ---------------------- | ----- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `StdioClientTransport` | class | `new (options: StdioClientTransportOptions) => StdioClientTransportInterface`                       | Drives a child process MCP server over newline-delimited JSON-RPC on `stdin`/`stdout` — a `StdioClientTransportInterface`, the stdio sibling of `HTTPClientTransport` and `NodeWebSocketClientTransport`.                                                                                              |
-| `StdioServerTransport` | class | `new (input: NodeJS.ReadableStream, output: NodeJS.WritableStream) => MCPMessageTransportInterface` | Wraps an injectable readable/writable stream pair (`process.stdin`/`process.stdout` in production, a test double in tests) as a `MCPMessageTransportInterface` — the newline-delimited JSON-RPC channel `createStdioServer` pumps `mcp.dispatch` over, the stdio mirror of `WebSocketServerTransport`. |
+| Name                   | Kind  | Signature                                                                                                               | Summary                                                                                                                                                                                                                                                                                                |
+| ---------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `StdioClientTransport` | class | `new (options: StdioClientTransportOptions) => StdioClientTransportInterface`                                           | Drives a child process MCP server over newline-delimited JSON-RPC on `stdin`/`stdout` — a `StdioClientTransportInterface`, the stdio sibling of `HTTPClientTransport` and `NodeWebSocketClientTransport`.                                                                                              |
+| `StdioLifetime`        | class | `new (emitter: EmitterInterface<MCPMessageTransportEventMap>, options: StdioLifetimeOptions) => StdioLifetimeInterface` | Owns one stdio child, its reader, and the ordering of its terminal report.                                                                                                                                                                                                                             |
+| `StdioServerTransport` | class | `new (input: NodeJS.ReadableStream, output: NodeJS.WritableStream) => MCPMessageTransportInterface`                     | Wraps an injectable readable/writable stream pair (`process.stdin`/`process.stdout` in production, a test double in tests) as a `MCPMessageTransportInterface` — the newline-delimited JSON-RPC channel `createStdioServer` pumps `mcp.dispatch` over, the stdio mirror of `WebSocketServerTransport`. |
 
 #### Constants
 
@@ -1528,13 +1530,15 @@ _See `extractLines` / `dispatchLines` under [HTTP transport § Helpers](#helpers
 
 #### Types
 
-| Name                            | Kind      | Signature                             | Summary                                                                                                                                                                                                                                        |
-| ------------------------------- | --------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `StdioClientTransportInterface` | interface | `{ evidence }`                        | Declares the contract `createStdioClientTransport` returns — a `MCPMessageTransportInterface` that also reports the supervised child's stderr tail, the diagnostic a child that dies at startup leaves behind.                                 |
-| `StdioClientTransportOptions`   | interface | `{ command, args?, env?, delivery? }` | Options for `createStdioClientTransport` — the child process to spawn as a stdio-framed MCP server (newline-delimited JSON-RPC over `stdin`/`stdout`).                                                                                         |
-| `StdioServerInterface`          | interface | `{ start(), stop() }`                 | Arms and tears down the newline-delimited JSON-RPC pump over the `StdioServerOptions` stream pair — the stdio ingress handle `createStdioServer` returns.                                                                                      |
-| `StdioServerOptions`            | interface | `{ input?, output? }`                 | Options for `createStdioServer` — the injectable stdin/stdout streams the server transport reads newline-delimited JSON-RPC requests from and writes responses to.                                                                             |
-| `LineExtraction`                | interface | `{ lines, remainder }`                | Represents the result of folding one more chunk of raw stdio bytes into a newline-framed buffer — every complete line extracted (newline-terminated in the wire bytes) plus the trailing partial line carried forward as the next `remainder`. |
+| Name                            | Kind      | Signature                                                                 | Summary                                                                                                                                                                                                                                        |
+| ------------------------------- | --------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `StdioClientTransportInterface` | interface | `{ evidence }`                                                            | Declares the contract `createStdioClientTransport` returns — a `MCPMessageTransportInterface` that also reports the supervised child's stderr tail, the diagnostic a child that dies at startup leaves behind.                                 |
+| `StdioClientTransportOptions`   | interface | `{ command, args?, env?, delivery? }`                                     | Options for `createStdioClientTransport` — the child process to spawn as a stdio-framed MCP server (newline-delimited JSON-RPC over `stdin`/`stdout`).                                                                                         |
+| `StdioLifetimeOptions`          | interface | `{ transport, predecessor? }`                                             | Configures one `StdioLifetimeInterface`.                                                                                                                                                                                                       |
+| `StdioLifetimeInterface`        | interface | `{ evidence, child, closed, reported, ended, started, start(), close() }` | Owns one stdio child, its line reader, and the ordering of its terminal report.                                                                                                                                                                |
+| `StdioServerInterface`          | interface | `{ start(), stop() }`                                                     | Arms and tears down the newline-delimited JSON-RPC pump over the `StdioServerOptions` stream pair — the stdio ingress handle `createStdioServer` returns.                                                                                      |
+| `StdioServerOptions`            | interface | `{ input?, output? }`                                                     | Options for `createStdioServer` — the injectable stdin/stdout streams the server transport reads newline-delimited JSON-RPC requests from and writes responses to.                                                                             |
+| `LineExtraction`                | interface | `{ lines, remainder }`                                                    | Represents the result of folding one more chunk of raw stdio bytes into a newline-framed buffer — every complete line extracted (newline-terminated in the wire bytes) plus the trailing partial line carried forward as the next `remainder`. |
 
 ### Browser transport
 
@@ -1769,21 +1773,36 @@ _This face declares no `HTTPClientTransportOptions`. It is host-independent and 
 
 ### Binding and traversal entities
 
-The core face exports the entities that own a duplex binding and a subscription source.
+The core face exports the entities that own a duplex binding, a subscription source, one
+HTTP client lifetime, one modern negotiation, and one legacy handshake.
 `MCPServer` uses `MCPSubscriptionSource` for its producer queue and registry listeners.
+`HTTPClientTransport` holds one `HTTPLifetime` per connected period, `MCPClient` holds one
+`MCPConnection` per negotiation, and `MCPLegacyClientTransport` holds one
+`MCPLegacySession` between its `start` and `close`.
 
-| Name                    | Kind     | Signature                                                                                                                                                     | Summary                                                                                |
-| ----------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `MCPServerBinding`      | class    | `new (server: MCPDispatcherInterface, transport: MCPTransportInterface) => MCPBindingInterface`                                                               | Owns the request lifetimes installed on a server's duplex carrier.                     |
-| `MCPSubscriptionSource` | class    | `new (server: MCPServerOptions, notifications: MCPSubscriptionFilter, options: MCPMethodOptions, limits: Required<MCPLimitOptions>) => MCPSubscriptionSource` | Owns one subscription producer, its registry listeners, and its unread registry frame. |
-| `walkHeaderAnnotations` | function | `(value: unknown) => Generator<unknown, void, unknown>`                                                                                                       | Yields annotation values while preserving the schema's depth-first traversal order.    |
+| Name                    | Kind     | Signature                                                                                                 | Summary                                                                                                                               |
+| ----------------------- | -------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `HTTPLifetime`          | class    | `new () => HTTPLifetimeInterface`                                                                         | Owns HTTP request cancellation and the protocol version accepted during one lifetime.                                                 |
+| `MCPConnection`         | class    | `new (transport: MCPMessageTransportInterface, options: MCPConnectionOptions) => MCPConnectionInterface`  | Owns one negotiation, the close still owed for the transport it opened, and the output schemas its most recent tool listing declared. |
+| `MCPLegacySession`      | class    | `new () => MCPLegacySessionInterface`                                                                     | Owns one legacy handshake and its outstanding request correlations.                                                                   |
+| `MCPServerBinding`      | class    | `new (server: MCPDispatcherInterface, transport: MCPTransportInterface) => MCPBindingInterface`           | Owns the request lifetimes installed on a server's duplex carrier.                                                                    |
+| `MCPSubscriptionSource` | class    | `new (server: MCPServerOptions, options: MCPSubscriptionSourceOptions) => MCPSubscriptionSourceInterface` | Owns one subscription producer, its registry listeners, and its unread registry frame.                                                |
+| `walkHeaderAnnotations` | function | `(value: unknown) => Generator<unknown, void, unknown>`                                                   | Yields annotation values while preserving the schema's depth-first traversal order.                                                   |
 
-| Name                  | Kind      | Signature                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Summary                                                                           |
-| --------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `MCPBindingInterface` | interface | `{ stop() }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Owns one installed transport binding until it is detached.                        |
-| `MCPJSONFrame`        | type      | `{ readonly operation: 'value'; readonly value: unknown; readonly depth: number; } \| { readonly operation: 'string'; readonly value: string; readonly output?: string[]; } \| { readonly operation: 'text'; readonly text: string; } \| { readonly operation: 'close'; readonly value: object; readonly text: string; } \| { readonly operation: 'record'; readonly value: object; readonly names: readonly string[]; readonly encoded: string[]; readonly index: number; readonly depth: number; }` | Describes a pending operation in the bounded canonical JSON traversal.            |
-| `MCPJSONStep`         | interface | `{ bytes, keys, text? }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Records a traversal step's cumulative budget and its optional emitted JSON token. |
-| `MCPJSONProperty`     | interface | `{ text, value }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Pairs a serialized property name with its once-read own data value.               |
+| Name                             | Kind      | Signature                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Summary                                                                                                                           |
+| -------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `MCPBindingInterface`            | interface | `{ stop() }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Owns one installed transport binding until it is detached.                                                                        |
+| `HTTPLifetimeInterface`          | interface | `{ signal, version, accept(), abort() }`                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Owns the request cancellation and the accepted protocol version of one HTTP client transport lifetime.                            |
+| `MCPNegotiationHandler`          | type      | `(connection: MCPConnectionInterface) => Promise<void>`                                                                                                                                                                                                                                                                                                                                                                                                                                               | Runs the negotiation one `MCPConnectionInterface` owns.                                                                           |
+| `MCPConnectionOptions`           | interface | `{ negotiator }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Configures one `MCPConnectionInterface`.                                                                                          |
+| `MCPConnectionInterface`         | interface | `{ negotiation, version, connected, settled, superseded, owed, claim(), accept(), supersede(), release(), adopt(), output(), close() }`                                                                                                                                                                                                                                                                                                                                                               | Owns one modern negotiation, the transport close still owed for it, and the output schemas its most recent tool listing declared. |
+| `MCPLegacyCorrelation`           | interface | `{ method }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Records the method of one outstanding legacy request.                                                                             |
+| `MCPLegacySessionInterface`      | interface | `{ response, identity, capabilities, instructions, claim(), expire(), accept(), correlate(), correlation(), forget() }`                                                                                                                                                                                                                                                                                                                                                                               | Owns one legacy handshake and the correlations of its outstanding requests.                                                       |
+| `MCPSubscriptionSourceOptions`   | interface | `{ notifications, request, limit }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Configures one `MCPSubscriptionSourceInterface`.                                                                                  |
+| `MCPSubscriptionSourceInterface` | interface | `{ stream, consume(), raise() }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Owns one subscription producer, its registry listeners, and its unread registry frame.                                            |
+| `MCPJSONFrame`                   | type      | `{ readonly operation: 'value'; readonly value: unknown; readonly depth: number; } \| { readonly operation: 'string'; readonly value: string; readonly output?: string[]; } \| { readonly operation: 'text'; readonly text: string; } \| { readonly operation: 'close'; readonly value: object; readonly text: string; } \| { readonly operation: 'record'; readonly value: object; readonly names: readonly string[]; readonly encoded: string[]; readonly index: number; readonly depth: number; }` | Describes a pending operation in the bounded canonical JSON traversal.                                                            |
+| `MCPJSONStep`                    | interface | `{ bytes, keys, text? }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Records a traversal step's cumulative budget and its optional emitted JSON token.                                                 |
+| `MCPJSONProperty`                | interface | `{ text, value }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Pairs a serialized property name with its once-read own data value.                                                               |
 
 ```ts
 import { MCPServerBinding, walkHeaderAnnotations } from '@orkestrel/mcp'
@@ -2434,7 +2453,7 @@ await transport.send({
 await transport.close()
 ```
 
-#### `HTTPDisconnect`
+#### `HTTPDisconnectInterface`
 
 The HTTP lifecycle entity composes the incoming request signal with an
 MCP-owned response cancellation signal. Its readonly `signal` data member is
@@ -2450,9 +2469,9 @@ itself — so the handler, the controlled stream, and the producer behind them l
 response is over. Ordinary upstream completion is the one terminal that only releases the
 bridge's own timer and listener. The timer stops on every terminal path.
 
-| Method   | Returns    | Summary                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bridge` | `Response` | Bridges one open SSE response through cancellation-aware byte forwarding and keepalives. Consumer cancellation, a read failure while forwarding, and a keepalive tick that finds the SSE stream already closed each abort `signal`; consumer cancellation also cancels the upstream reader. Upstream completion closes the returned body without inventing an abort. Every terminal path clears the keepalive timer and detaches the bridge-owned abort listener. |
+| Method   | Returns    | Summary                                                                                  |
+| -------- | ---------- | ---------------------------------------------------------------------------------------- |
+| `bridge` | `Response` | Bridges one open SSE response through cancellation-aware byte forwarding and keepalives. |
 
 This example bridges a held-open SSE response to the request's cancellation signal.
 
@@ -2463,6 +2482,287 @@ const disconnect = new HTTPDisconnect(request.signal)
 const answer = await mcp.dispatch(rpcRequest, { signal: disconnect.signal })
 // after narrowing `answer` to a held-open stream and opening its SSE carrier:
 return disconnect.bridge(stream)
+```
+
+#### `HTTPLifetimeInterface`
+
+One lifetime spans a single connected period of the HTTP client transport. Its readonly
+`signal` aborts every request the lifetime issued when `abort` runs, and its `version`
+holds the protocol revision the peer accepted, so a replacement lifetime never inherits
+its predecessor's version or pending cancellation.
+
+| Method   | Returns | Summary                                                              |
+| -------- | ------- | -------------------------------------------------------------------- |
+| `accept` | `void`  | Records the protocol version the peer accepted during this lifetime. |
+| `abort`  | `void`  | Aborts `signal`, ending every request this lifetime issued.          |
+
+```ts
+const lifetime = new HTTPLifetime()
+lifetime.accept('2025-11-25')
+lifetime.abort()
+```
+
+#### `MCPConnectionInterface`
+
+One modern negotiation. The negotiation starts one microtask after the constructor
+returns, and a rejection or a synchronous throw from the negotiator settles it as failed.
+Its readonly `negotiation`, `version`, `connected`, `settled`, `superseded`, and `owed`
+members report the life of what the negotiation produced.
+
+| Method      | Returns                                   | Summary                                                                                  |
+| ----------- | ----------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `claim`     | `void`                                    | Marks the transport as claimed by the client, so a close is owed until it completes.     |
+| `accept`    | `void`                                    | Records the protocol revision the negotiation settled on.                                |
+| `supersede` | `void`                                    | Marks this connection as replaced and clears its accepted revision.                      |
+| `release`   | `void`                                    | Supersedes this connection and records that no close is owed for it.                     |
+| `adopt`     | `void`                                    | Replaces the remembered output schemas with the ones one complete tool listing declared. |
+| `output`    | `ContractInterface<unknown> \| undefined` | Finds the contract that checks one tool's structured answer.                             |
+| `close`     | `Promise<void>`                           | Closes the transport this connection opened.                                             |
+
+```ts
+const connection = new MCPConnection(transport, {
+	negotiator: async (current) => {
+		await transport.start()
+		current.claim()
+		current.accept('2026-07-28')
+	},
+})
+await connection.negotiation
+connection.adopt(listed)
+const contract = connection.output('search')
+connection.supersede()
+connection.release()
+await connection.close()
+```
+
+#### `MCPLegacySessionInterface`
+
+One legacy handshake. The session resolves its `response` exactly once, to the first
+response claimed or the first expiry, and afterwards holds the peer's `identity`,
+`capabilities`, and `instructions`. Each forwarded request is correlated by id, and
+`correlation` returns the same `MCPLegacyCorrelation` record until `forget` drops it.
+
+| Method        | Returns                             | Summary                                            |
+| ------------- | ----------------------------------- | -------------------------------------------------- |
+| `claim`       | `boolean`                           | Resolves `response` with one response, once.       |
+| `expire`      | `void`                              | Rejects `response` with one failure, once.         |
+| `accept`      | `void`                              | Records what the accepted handshake reported.      |
+| `correlate`   | `void`                              | Remembers the method of one outstanding request.   |
+| `correlation` | `MCPLegacyCorrelation \| undefined` | Finds the correlation recorded for one request id. |
+| `forget`      | `void`                              | Drops the correlation recorded for one request id. |
+
+```ts
+const session = new MCPLegacySession()
+session.correlate(1, 'tools/list')
+session.correlation(1)?.method // 'tools/list'
+session.claim(response)
+session.expire(new Error('late deadline'))
+session.accept(identity, capabilities, undefined)
+session.forget(1)
+```
+
+#### `MCPSubscriptionSourceInterface`
+
+One subscription producer with its registry listeners. The readonly `stream` carries
+`undefined` for a discarded frame so that demand continues through frames the honoured
+filter rejects.
+
+| Method    | Returns | Summary                                                                              |
+| --------- | ------- | ------------------------------------------------------------------------------------ |
+| `consume` | `void`  | Releases the registry coalescing mark when the consumed frame was this source's own. |
+| `raise`   | `void`  | Raises the producer failure the stream recorded, after its queued frames drained.    |
+
+```ts
+for await (const notification of source.stream) {
+	if (notification === undefined) continue
+	source.consume(notification)
+}
+source.raise()
+```
+
+#### `StdioLifetimeInterface`
+
+One stdio child with its line reader. `start` spawns the child and `close` ends it. A
+lifetime that closes before it starts never spawns a child: with a predecessor it marks
+`closed` at once and waits for that predecessor to end without sending a second `close`
+event, and without one it reports the terminal `close` immediately.
+
+| Method  | Returns         | Summary                                                                                   |
+| ------- | --------------- | ----------------------------------------------------------------------------------------- |
+| `start` | `void`          | Spawns the child and begins forwarding its stdout lines to the emitter's `message` event. |
+| `close` | `Promise<void>` | Ends the child and delivers the terminal report once.                                     |
+
+```ts
+const lifetime = new StdioLifetime(emitter, {
+	transport: { command: 'node', args: ['./server.js'] },
+})
+lifetime.start()
+await lifetime.started
+await lifetime.close()
+```
+
+#### `StdioClientTransportInterface`
+
+The stdio client carrier: the `MCPMessageTransportInterface` members plus the readonly
+`evidence` tail of the supervised child's stderr.
+
+| Method  | Returns         | Summary                                                                     |
+| ------- | --------------- | --------------------------------------------------------------------------- |
+| `start` | `Promise<void>` | Opens the transport — establishes the connection and arms any reply reader. |
+| `send`  | `Promise<void>` | Sends one JSON-RPC message to the remote server.                            |
+| `close` | `Promise<void>` | Closes the transport — ends the connection and releases resources.          |
+
+```ts
+await transport.start()
+await transport.send(message)
+await transport.close()
+```
+
+#### `HTTPClientTransport`
+
+| Method  | Returns         | Summary                                                                     |
+| ------- | --------------- | --------------------------------------------------------------------------- |
+| `start` | `Promise<void>` | Opens the next connected lifetime of this request/response transport.       |
+| `send`  | `Promise<void>` | Sends one JSON-RPC message as an HTTP request and emits each reply message. |
+| `close` | `Promise<void>` | Aborts every request still on the wire and ends the connected lifetime.     |
+
+```ts
+const transport = new HTTPClientTransport({ url: 'http://localhost:3000/mcp' })
+await transport.start()
+await transport.send(message)
+await transport.close()
+```
+
+#### `MCPLegacyClientTransport`
+
+| Method  | Returns         | Summary                                                                     |
+| ------- | --------------- | --------------------------------------------------------------------------- |
+| `start` | `Promise<void>` | Starts the wrapped transport and runs the legacy handshake over it.         |
+| `send`  | `Promise<void>` | Sends one modern message to the wrapped transport as its legacy equivalent. |
+| `close` | `Promise<void>` | Closes the wrapped transport and releases the bound session.                |
+
+```ts
+const transport = new MCPLegacyClientTransport(inner)
+await transport.start()
+await transport.send(message)
+await transport.close()
+```
+
+#### `NodeWebSocketClientTransport`
+
+| Method  | Returns         | Summary                                                                          |
+| ------- | --------------- | -------------------------------------------------------------------------------- |
+| `start` | `Promise<void>` | Opens the WebSocket through an HTTP upgrade and arms its subscriptions.          |
+| `send`  | `Promise<void>` | Sends one JSON-RPC message as a text frame on the open socket.                   |
+| `close` | `Promise<void>` | Closes the socket, cancels an upgrade still on the wire, and emits `close` once. |
+
+```ts
+const transport = new NodeWebSocketClientTransport({ url: 'ws://localhost:3000/mcp' })
+await transport.start()
+await transport.send(message)
+await transport.close()
+```
+
+#### `BrowserWebSocketClientTransport`
+
+| Method  | Returns         | Summary                                                                          |
+| ------- | --------------- | -------------------------------------------------------------------------------- |
+| `start` | `Promise<void>` | Opens the socket and resolves once the connection is open.                       |
+| `send`  | `Promise<void>` | Writes one JSON-RPC message as a text frame, queueing it until the socket opens. |
+| `close` | `Promise<void>` | Closes the socket, drops queued frames, and emits `close` once.                  |
+
+```ts
+const transport = new BrowserWebSocketClientTransport({ url: 'ws://localhost:3000/mcp' })
+await transport.start()
+await transport.send(message)
+await transport.close()
+```
+
+#### `WebSocketServerTransport`
+
+| Method  | Returns         | Summary                                                                       |
+| ------- | --------------- | ----------------------------------------------------------------------------- |
+| `start` | `Promise<void>` | Arms the socket subscriptions that turn its frames into `message` events.     |
+| `send`  | `Promise<void>` | Sends one JSON-RPC message as a text frame on the open socket.                |
+| `close` | `Promise<void>` | Releases the socket subscriptions, closes the socket, and emits `close` once. |
+
+```ts
+const transport = new WebSocketServerTransport(socket)
+await transport.start()
+await transport.send(message)
+await transport.close()
+```
+
+#### `StdioServerTransport`
+
+| Method  | Returns         | Summary                                                                              |
+| ------- | --------------- | ------------------------------------------------------------------------------------ |
+| `start` | `Promise<void>` | Arms the stream subscriptions that turn input chunks into `message` events.          |
+| `send`  | `Promise<void>` | Sends one newline-delimited JSON-RPC message through the caller-owned output stream. |
+| `close` | `Promise<void>` | Releases the stream subscriptions, rejects pending sends, and emits `close` once.    |
+
+```ts
+const transport = new StdioServerTransport(process.stdin, process.stdout)
+await transport.start()
+await transport.send(message)
+await transport.close()
+```
+
+#### `DuplexServerTransport`
+
+| Method   | Returns         | Summary                                                                  |
+| -------- | --------------- | ------------------------------------------------------------------------ |
+| `send`   | `Promise<void>` | Decodes one serialized message and sends it through the wrapped carrier. |
+| `listen` | `void`          | Registers the single inbound-message handler, replacing an earlier one.  |
+| `closed` | `void`          | Registers the single closed handler, replacing an earlier one.           |
+| `close`  | `Promise<void>` | Closes the wrapped carrier.                                              |
+
+```ts
+const transport = new DuplexServerTransport(carrier)
+transport.listen((text) => handle(text))
+transport.closed(() => log('closed'))
+await transport.send(text)
+await transport.close()
+```
+
+#### `MessagePortTransport`
+
+| Method   | Returns | Summary                                                                 |
+| -------- | ------- | ----------------------------------------------------------------------- |
+| `send`   | `void`  | Posts one serialized JSON-RPC message to the port, ignored once closed. |
+| `listen` | `void`  | Registers the single inbound-message handler, replacing an earlier one. |
+| `closed` | `void`  | Registers the single closed handler, replacing an earlier one.          |
+| `close`  | `void`  | Closes the message port and calls the closed handler once.              |
+
+```ts
+const transport = new MessagePortTransport({ port })
+transport.listen((text) => handle(text))
+transport.closed(() => log('closed'))
+transport.send(text)
+transport.close()
+```
+
+#### `MCPLegacy`
+
+| Method     | Returns                                                                 | Summary                                                                                     |
+| ---------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `dispatch` | `Promise<JSONRPCResponse \| MCPStreamControllerInterface \| undefined>` | Translates one legacy invocation onto the modern dispatcher and its answer back.            |
+| `handle`   | `Promise<string \| MCPTextStreamControllerInterface \| undefined>`      | Parses one text message, dispatches it through the legacy layer, and serializes the answer. |
+
+```ts
+const answer = await legacy.dispatch(invocation)
+const text = await legacy.handle(message)
+```
+
+#### `MCPServerBinding`
+
+| Method | Returns | Summary                                                                     |
+| ------ | ------- | --------------------------------------------------------------------------- |
+| `stop` | `void`  | Aborts live requests and replaces the carrier callbacks without closing it. |
+
+```ts
+const binding = new MCPServerBinding(server, transport)
+binding.stop()
 ```
 
 #### `MCPSessionInterface`

@@ -25,6 +25,7 @@ import type {
 	MCPClientInterface,
 	MCPClientOptions,
 	MCPClientCapabilities,
+	MCPConnectionInterface,
 	MCPDiscoverResult,
 	MCPIdentity,
 	MCPListedTool,
@@ -281,7 +282,9 @@ export class MCPClient implements MCPClientInterface {
 			}
 			break
 		}
-		const connection = new MCPConnection(this.#transport, (current) => this.#negotiate(current))
+		const connection = new MCPConnection(this.#transport, {
+			negotiator: (current) => this.#negotiate(current),
+		})
 		this.#connection = connection
 		await connection.negotiation
 	}
@@ -852,7 +855,7 @@ export class MCPClient implements MCPClientInterface {
 	// One connection owns the attempt that `connect` published. Each following
 	// re-ask asks the same question a suspended negotiation must ask before it writes
 	// anything: is this still the current attempt, or did a `disconnect` supersede it?
-	async #discover(connection: MCPConnection): Promise<MCPDiscoverResult> {
+	async #discover(connection: MCPConnectionInterface): Promise<MCPDiscoverResult> {
 		try {
 			try {
 				return await this.discover()
@@ -885,7 +888,7 @@ export class MCPClient implements MCPClientInterface {
 		}
 	}
 
-	async #negotiate(connection: MCPConnection): Promise<void> {
+	async #negotiate(connection: MCPConnectionInterface): Promise<void> {
 		await this.#transport.start()
 		connection.claim()
 		try {
@@ -962,7 +965,7 @@ export class MCPClient implements MCPClientInterface {
 	}
 
 	// Bound the wait, leaving the connection's close running and joinable after a timeout.
-	async #closeTransport(connection: MCPConnection): Promise<void> {
+	async #closeTransport(connection: MCPConnectionInterface): Promise<void> {
 		const closing = connection.close()
 		const timeout = this.#timeout
 		const deadline = AbortSignal.timeout(timeout)

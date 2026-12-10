@@ -1,5 +1,5 @@
 import type { SSEStreamInterface } from '@orkestrel/server'
-import type { MCPKeepaliveOptions } from './types.js'
+import type { HTTPDisconnectInterface, MCPKeepaliveOptions } from './types.js'
 import { sanitizeBudget } from '@orkestrel/contract'
 import { DEFAULT_MCP_KEEPALIVE_INTERVAL, SSE_KEEPALIVE_COMMENT } from './constants.js'
 
@@ -33,12 +33,13 @@ import { DEFAULT_MCP_KEEPALIVE_INTERVAL, SSE_KEEPALIVE_COMMENT } from './constan
  * import { HTTPDisconnect } from '@orkestrel/mcp/server'
  * import { createStream } from '@orkestrel/server'
  *
+ * const request = new Request('https://example.com/mcp')
  * const disconnect = new HTTPDisconnect(request.signal, { interval: 15_000 })
  * const stream = createStream()
  * const response = disconnect.bridge(stream)
  * ```
  */
-export class HTTPDisconnect {
+export class HTTPDisconnect implements HTTPDisconnectInterface {
 	readonly #response = new AbortController()
 	readonly #lifecycle = new AbortController()
 	readonly #interval: number

@@ -47,7 +47,6 @@ await new GuideCommand({
 		PACKAGE_NAME,
 		GUIDE_SPEC,
 		MODULES,
-		INTERNAL,
 		LEGACY_OWNERS,
 		findLegacyOwners,
 		STDERR_SENTINEL,
@@ -557,10 +556,7 @@ await new GuideCommand({
 			name: `${face.specifier} barrel`,
 			files,
 			module: face.module,
-			stranded: requireValue(SOURCES.get(face.specifier), face.specifier)
-				.exports()
-				.map(computeSymbolKey)
-				.filter((key) => INTERNAL.includes(key)),
+			stranded: [],
 			phantom: [],
 		})),
 		{
@@ -656,17 +652,17 @@ await new GuideCommand({
 			expect(parity.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
 		})
 
+		it('documents every declaration its barrels export', () => {
+			expect(parity.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
 		it('extracts non-empty aggregate barrel and documented surfaces', () => {
 			expect(source.surface().length).toBeGreaterThan(0)
 			expect(guide.surface().length).toBeGreaterThan(0)
 		})
-		it('re-exports every direct declaration that is not named internal', () => {
+		it('re-exports every direct declaration', () => {
 			const stranded = findMissingSymbols(source.exports(), source.surface())
-			expect(stranded.filter((key) => !INTERNAL.includes(key))).toEqual([])
-		})
-		it('names no symbol internal that the barrel already exports', () => {
-			const stranded = findMissingSymbols(source.exports(), source.surface())
-			expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
+			expect(stranded).toEqual([])
 		})
 		it('re-exports only direct declarations', () => {
 			expect(findMissingSymbols(source.surface(), source.exports())).toEqual([])

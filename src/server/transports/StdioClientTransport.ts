@@ -2,6 +2,7 @@ import type { JSONRPCMessage } from '@orkestrel/jsonrpc'
 import type { MCPMessageTransportEventMap } from '@src/core'
 import type { EmitterInterface } from '@orkestrel/emitter'
 import type { StdioClientTransportInterface, StdioClientTransportOptions } from '../types.js'
+import { pickDefined } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
 import { DEFAULT_MCP_DELIVERY } from '../constants.js'
 import { StdioLifetime } from '../StdioLifetime.js'
@@ -103,11 +104,14 @@ export class StdioClientTransport implements StdioClientTransportInterface {
 
 	async start(): Promise<void> {
 		const previous = this.#lifetime
-		if (previous !== undefined && !previous.closed) return previous.opened
-		const lifetime = new StdioLifetime(this.#emitter, this.#options, previous)
+		if (previous !== undefined && !previous.closed) return previous.started
+		const lifetime = new StdioLifetime(this.#emitter, {
+			transport: this.#options,
+			...pickDefined({ predecessor: previous }),
+		})
 		this.#lifetime = lifetime
 		if (previous !== undefined && !previous.reported) await previous.ended
-		lifetime.open()
+		lifetime.start()
 	}
 
 	/**
@@ -128,7 +132,7 @@ export class StdioClientTransport implements StdioClientTransportInterface {
 	}
 
 	async close(): Promise<void> {
-		this.#lifetime ??= new StdioLifetime(this.#emitter, this.#options, undefined)
+		this.#lifetime ??= new StdioLifetime(this.#emitter, { transport: this.#options })
 		await this.#lifetime.close()
 	}
 }

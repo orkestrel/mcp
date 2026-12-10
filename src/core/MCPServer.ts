@@ -1484,7 +1484,11 @@ export class MCPServer implements MCPServerInterface {
 			)
 			const notifications =
 				filter.taskIds === undefined ? filter : await this.#resolveFilter(filter, options)
-			const source = new MCPSubscriptionSource(this.#options, notifications, options, this.#limits)
+			const source = new MCPSubscriptionSource(this.#options, {
+				notifications,
+				request: options,
+				limit: this.#limits,
+			})
 			yield buildSubscriptionAcknowledgement(notifications, id)
 			for await (const notification of source.stream) {
 				if (notification === undefined) continue
@@ -1493,7 +1497,7 @@ export class MCPServer implements MCPServerInterface {
 				source.consume(notification)
 				yield stampSubscriptionNotification(notification, id)
 			}
-			source.finish()
+			source.raise()
 			return buildSubscriptionResult(id, this.#options.identity)
 		} catch (error) {
 			// An abort is a cancellation, not a fault: it produces no terminal and reports

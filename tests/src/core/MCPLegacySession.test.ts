@@ -1,10 +1,11 @@
+import type { JSONRPCResponse } from '@orkestrel/jsonrpc'
 import { describe, expect, it } from 'vitest'
 import { MCPLegacySession } from '../../../src/core/MCPLegacySession.js'
 
 describe('MCPLegacySession', () => {
 	it('claims the handshake once and retains its accepted discovery fields', async () => {
 		const session = new MCPLegacySession()
-		const response = { jsonrpc: '2.0' as const, id: 0, result: {} }
+		const response: JSONRPCResponse = { jsonrpc: '2.0', id: 0, result: {} }
 		expect(session.claim(response)).toBe(true)
 		expect(session.claim(response)).toBe(false)
 		session.expire(new Error('late deadline'))
@@ -34,9 +35,11 @@ describe('MCPLegacySession', () => {
 		const session = new MCPLegacySession()
 		session.correlate(7, 'tools/list')
 		const first = session.correlation(7)
+		expect(session.correlation(7)).toBe(first)
 		session.correlate(7, 'tools/call')
 		expect(session.correlation(7)).toEqual({ method: 'tools/call' })
 		expect(session.correlation(7)).not.toBe(first)
+		expect(first).toEqual({ method: 'tools/list' })
 		expect(new MCPLegacySession().correlation(7)).toBeUndefined()
 		session.forget(7)
 		expect(session.correlation(7)).toBeUndefined()

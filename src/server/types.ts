@@ -38,6 +38,7 @@ import type {
 	WebSocketClientTransportOptions,
 } from '@src/core'
 import type { EmitterInterface } from '@orkestrel/emitter'
+import type { Supervisor } from '@orkestrel/process/server'
 import type { RouteContext } from '@orkestrel/router'
 import type { ServerEventMap, SSEStreamInterface } from '@orkestrel/server'
 import type { MCPSession } from './MCPSession.js'
@@ -85,6 +86,37 @@ export interface MCPOriginOptions {
  */
 export interface MCPKeepaliveOptions {
 	readonly interval?: number
+}
+
+/**
+ * Composes one incoming HTTP request lifetime with one MCP-owned SSE response lifetime.
+ *
+ * @remarks
+ * The class is built over the request's `AbortSignal` and an optional {@link MCPKeepaliveOptions}
+ * — its one primary input and its one options object. `signal` observes request abort and every
+ * way the response can end without one: consumer cancellation of the bridged body, a forwarding
+ * failure mid-pump, and a keepalive tick that finds the SSE stream already closed. Graceful
+ * upstream completion is the one terminal that does not abort. One instance serves one request
+ * and one response, so it bridges once.
+ */
+export interface HTTPDisconnectInterface {
+	/** Holds the signal aborted by the incoming request, or by any end of the response that is not its graceful completion. */
+	readonly signal: AbortSignal
+	/**
+	 * Bridges one open SSE response through cancellation-aware byte forwarding and keepalives.
+	 *
+	 * @remarks
+	 * The returned response preserves the source status, status text, and headers. Consumer
+	 * cancellation, a read failure while forwarding, and a keepalive tick that finds the stream
+	 * already closed each abort {@link signal}; consumer cancellation also cancels the upstream
+	 * reader. Upstream completion closes the returned body without an abort. Every terminal path
+	 * clears the keepalive timer and detaches the bridge's own abort listener.
+	 *
+	 * @param stream - The open SSE stream whose response the HTTP writer will consume
+	 * @returns A one-use response carrying the SSE body bytes and the stream's status and headers
+	 * @throws When this instance has already bridged a stream, or the stream's response has no body
+	 */
+	bridge(stream: SSEStreamInterface): Response
 }
 
 /**
@@ -498,6 +530,83 @@ export interface StdioClientTransportInterface extends MCPMessageTransportInterf
 	 *   that does not resolve — arrives on the `error` event instead.
 	 */
 	readonly evidence: string | undefined
+}
+
+/**
+ * Configures one {@link StdioLifetimeInterface}.
+ *
+ * @remarks
+ * - `transport` — the stdio client transport options the lifetime spawns its child from.
+ *   Required. The key names the owner of the options, {@link StdioClientTransportOptions}.
+ * - `predecessor` — the lifetime this one replaces. Omit it for the first lifetime. The
+ *   successor reads the predecessor's `evidence` until its own child exists and, when it closes
+ *   before it starts, waits for the predecessor to end.
+ *
+ * The constructor admits the options bag through `resolveOptionFields` (`requiredOption` and
+ * `optionalOption`).
+ *
+ * @throws {ContractError} From the constructor, when the options bag is refused
+ */
+export interface StdioLifetimeOptions {
+	readonly transport: StdioClientTransportOptions
+	readonly predecessor?: StdioLifetimeInterface
+}
+
+/**
+ * Owns one stdio child, its line reader, and the ordering of its terminal report.
+ *
+ * @remarks
+ * The stdio client transport opens one lifetime per `start`. A lifetime is built over the
+ * transport's emitter, which receives every decoded `message` line, the faults the child
+ * reports, and exactly one `close`, and over one {@link StdioLifetimeOptions}. `start` spawns the
+ * child; `close` ends it. The terminal report — the `error` that flags partial evidence, then
+ * `close` — is ordered so `reported` is set exactly when it was delivered, and lifetimes never
+ * overlap because a successor waits on its predecessor's `ended`.
+ */
+export interface StdioLifetimeInterface {
+	/** Holds the child's stderr tail, or its predecessor's while no child is held, or `undefined` when neither exists. */
+	readonly evidence: string | undefined
+	/** Holds the supervised child while this lifetime is running, and `undefined` before `start` and once closing began. */
+	readonly child: Supervisor | undefined
+	/** Reports whether this lifetime began its terminal teardown, whether through `close` or the child's exit. */
+	readonly closed: boolean
+	/** Reports whether this lifetime delivered its terminal report. */
+	readonly reported: boolean
+	/** Settles after the terminal report was delivered and the lifetime ended. */
+	readonly ended: Promise<void>
+	/** Settles when `start` has spawned the child, or when `close` ended this lifetime before `start`. */
+	readonly started: Promise<void>
+	/**
+	 * Spawns the child and begins forwarding its stdout lines to the emitter's `message` event.
+	 *
+	 * @remarks
+	 * Drops the reference to the predecessor, so a lifetime that started no longer reports its
+	 * predecessor's evidence. When this lifetime was already closed before `start`, `start` does
+	 * nothing and spawns no child.
+	 *
+	 * @throws The supervisor's failure to construct the child, such as an invalid `delivery`
+	 * bound
+	 */
+	start(): void
+	/**
+	 * Ends the child and delivers the terminal report once.
+	 *
+	 * @remarks
+	 * With a child, it ends the child's input, waits up to
+	 * {@link import('./constants.js').MCP_STDIO_GRACE} for exit, destroys the child, emits an
+	 * `error` when the supervisor's drain bound cut the evidence off, and emits `close`. A repeated
+	 * call joins the close already running.
+	 *
+	 * With no child held — a close before `start` — the lifetime never spawns one afterwards:
+	 * - With a `predecessor`, `close` marks `closed` immediately, waits for `predecessor.ended`,
+	 *   marks `reported`, and resolves `started` and `ended`. It emits no duplicate `close` event,
+	 *   because the predecessor's own terminal report already delivered the one `close`.
+	 * - With no `predecessor`, `close` marks `closed`, emits `close` once, marks `reported`, and
+	 *   resolves `started` and `ended`.
+	 *
+	 * @returns Resolves after the terminal report was delivered
+	 */
+	close(): Promise<void>
 }
 
 /**

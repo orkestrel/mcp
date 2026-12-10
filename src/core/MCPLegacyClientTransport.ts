@@ -94,6 +94,7 @@ export class MCPLegacyClientTransport implements MCPMessageTransportInterface {
 		return this.#transport.duplex
 	}
 
+	/** Starts the wrapped transport and runs the legacy handshake over it. */
 	async start(): Promise<void> {
 		const session = new MCPLegacySession()
 		this.#session = session
@@ -110,6 +111,7 @@ export class MCPLegacyClientTransport implements MCPMessageTransportInterface {
 		}
 	}
 
+	/** Sends one modern message to the wrapped transport as its legacy equivalent. */
 	async send(message: JSONRPCMessage): Promise<void> {
 		if (!('method' in message)) {
 			await this.#transport.send(message)

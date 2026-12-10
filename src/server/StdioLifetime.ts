@@ -2,33 +2,98 @@ import type { Interface } from 'node:readline'
 import type { MCPMessageTransportEventMap } from '@src/core'
 import type { EmitterInterface } from '@orkestrel/emitter'
 import type { ProcessExit } from '@orkestrel/process'
-import type { StdioClientTransportOptions } from './types.js'
+import type {
+	StdioClientTransportOptions,
+	StdioLifetimeInterface,
+	StdioLifetimeOptions,
+} from './types.js'
 import { createInterface } from 'node:readline'
+import {
+	isFunction,
+	isObject,
+	isPromiseLike,
+	isRecord,
+	optionalOption,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { Supervisor } from '@orkestrel/process/server'
 import { PROCESS_GRACE } from '@orkestrel/process'
 import { DEFAULT_MCP_DELIVERY, MCP_STDIO_GRACE } from './constants.js'
 import { dispatchLines } from './helpers.js'
 
-/** Owns one stdio child, its reader, and the ordering of its terminal report. */
-export class StdioLifetime {
+/**
+ * Owns one stdio child, its reader, and the ordering of its terminal report.
+ *
+ * @remarks
+ * `start` spawns the child and `close` ends it. A lifetime that closes before it starts never
+ * spawns one: with a predecessor it waits for that predecessor to end and sends no second
+ * `close` event, and without one it reports the terminal `close` at once. Lifetimes never
+ * overlap, because a successor waits on its predecessor's `ended` before it starts.
+ *
+ * @example
+ * ```ts
+ * import { createEmitter } from '@orkestrel/emitter'
+ * import type { MCPMessageTransportEventMap } from '@orkestrel/mcp'
+ * import { StdioLifetime } from '@orkestrel/mcp/server'
+ *
+ * const emitter = createEmitter<MCPMessageTransportEventMap>()
+ * const lifetime = new StdioLifetime(emitter, {
+ *   transport: { command: process.execPath, args: ['./server.js'] },
+ * })
+ * lifetime.start()
+ * await lifetime.started
+ * await lifetime.close()
+ * await lifetime.ended
+ * ```
+ */
+export class StdioLifetime implements StdioLifetimeInterface {
 	readonly #emitter: EmitterInterface<MCPMessageTransportEventMap>
 	readonly #options: StdioClientTransportOptions
 	readonly #ended = Promise.withResolvers<void>()
-	readonly #opened = Promise.withResolvers<void>()
-	#predecessor: StdioLifetime | undefined
+	readonly #started = Promise.withResolvers<void>()
+	#predecessor: StdioLifetimeInterface | undefined
 	#child: Supervisor | undefined
 	#reader: Interface | undefined
 	#closing: Promise<void> | undefined
 	#reported = false
 
+	/**
+	 * Creates one lifetime over the transport's emitter and one options bag.
+	 *
+	 * @param emitter - The transport emitter that receives `message`, `error`, and `close`
+	 * @param options - The transport options to spawn from, and the optional lifetime it replaces
+	 * @throws {ContractError} When `options` is not a plain record, lacks `transport`, carries a
+	 *   `transport` that is not a record naming a `command`, carries a `predecessor` that is not a
+	 *   lifetime, or names a key this bag does not declare
+	 */
 	constructor(
 		emitter: EmitterInterface<MCPMessageTransportEventMap>,
-		options: StdioClientTransportOptions,
-		predecessor: StdioLifetime | undefined,
+		options: StdioLifetimeOptions,
 	) {
+		const resolved = resolveOptionFields(
+			options,
+			{
+				transport: requiredOption(
+					(value): value is StdioClientTransportOptions =>
+						isRecord(value) && typeof value['command'] === 'string',
+					{ limit: 'a record naming a command' },
+				),
+				predecessor: optionalOption(
+					(value): value is StdioLifetimeInterface =>
+						isObject(value) &&
+						'ended' in value &&
+						isPromiseLike(value.ended) &&
+						'close' in value &&
+						isFunction(value.close),
+					{ limit: 'a stdio lifetime' },
+				),
+			},
+			{ door: 'StdioLifetime' },
+		)
 		this.#emitter = emitter
-		this.#options = options
-		this.#predecessor = predecessor
+		this.#options = resolved.transport
+		this.#predecessor = resolved.predecessor
 	}
 
 	get evidence(): string | undefined {
@@ -51,11 +116,12 @@ export class StdioLifetime {
 		return this.#ended.promise
 	}
 
-	get opened(): Promise<void> {
-		return this.#opened.promise
+	get started(): Promise<void> {
+		return this.#started.promise
 	}
 
-	open(): void {
+	start(): void {
+		if (this.#closing !== undefined) return
 		const child = new Supervisor(
 			{
 				command: {
@@ -84,17 +150,25 @@ export class StdioLifetime {
 			dispatchLines(this.#emitter, [line])
 		})
 		void child.exit.then((exit) => this.#onExit(exit))
-		this.#opened.resolve()
+		this.#started.resolve()
 		this.#predecessor = undefined
 	}
 
 	close(): Promise<void> {
 		if (this.#child === undefined) {
-			if (this.#predecessor !== undefined) return this.#predecessor.ended
 			if (this.#closing !== undefined) return this.#closing
+			if (this.#predecessor !== undefined) {
+				this.#closing = this.#predecessor.ended.then(() => {
+					this.#reported = true
+					this.#started.resolve()
+					this.#ended.resolve()
+				})
+				return this.#closing
+			}
 			this.#closing = this.#ended.promise
 			this.#emitter.emit('close')
 			this.#reported = true
+			this.#started.resolve()
 			this.#ended.resolve()
 			return this.#closing
 		}

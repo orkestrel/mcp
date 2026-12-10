@@ -74,6 +74,7 @@ export class WebSocketServerTransport implements MCPMessageTransportInterface {
 		return true
 	}
 
+	/** Arms the socket subscriptions that turn its frames into `message` events. */
 	async start(): Promise<void> {
 		// Arm the socket subscriptions once: a text frame becomes a `message`, the socket's
 		// close / error bridge to this transport's events. Idempotent — a second `start` is a
@@ -85,6 +86,7 @@ export class WebSocketServerTransport implements MCPMessageTransportInterface {
 		this.#socket.emitter.on('error', this.#failure)
 	}
 
+	/** Sends one JSON-RPC message as a text frame on the open socket. */
 	async send(message: JSONRPCMessage): Promise<void> {
 		// The wrapper DROPS a write on a non-open socket and reports nothing, so this bridge
 		// answers the closed channel from its own state and the socket's. Resolving would tell
@@ -97,6 +99,7 @@ export class WebSocketServerTransport implements MCPMessageTransportInterface {
 		this.#socket.send(JSON.stringify(message))
 	}
 
+	/** Releases the socket subscriptions, closes the socket, and emits `close` once. */
 	async close(): Promise<void> {
 		if (this.#closed) return
 		this.#closed = true

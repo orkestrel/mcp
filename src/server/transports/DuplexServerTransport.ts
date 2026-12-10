@@ -52,6 +52,7 @@ export class DuplexServerTransport implements MCPTransportInterface {
 		})
 	}
 
+	/** Decodes one serialized message and sends it through the wrapped carrier. */
 	async send(message: string): Promise<void> {
 		const decoded = decodeEvent(message)
 		if (decoded === undefined) {
@@ -63,14 +64,17 @@ export class DuplexServerTransport implements MCPTransportInterface {
 		await this.#transport.send(decoded)
 	}
 
+	/** Registers the single inbound-message handler, replacing an earlier one. */
 	listen(handler: (message: string) => void): void {
 		this.#message = handler
 	}
 
+	/** Registers the single closed handler, replacing an earlier one. */
 	closed(handler: () => void): void {
 		this.#closure = handler
 	}
 
+	/** Closes the wrapped carrier. */
 	async close(): Promise<void> {
 		await this.#transport.close()
 	}

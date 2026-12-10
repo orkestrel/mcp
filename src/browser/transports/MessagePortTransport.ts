@@ -78,19 +78,23 @@ export class MessagePortTransport implements MCPTransportInterface {
 		this.#port.start()
 	}
 
+	/** Posts one serialized JSON-RPC message to the port, ignored once closed. */
 	send(message: string): void {
 		if (this.#closed) return
 		this.#port.postMessage(message)
 	}
 
+	/** Registers the single inbound-message handler, replacing an earlier one. */
 	listen(handler: (message: string) => void): void {
 		this.#onMessage = handler
 	}
 
+	/** Registers the single closed handler, replacing an earlier one. */
 	closed(handler: () => void): void {
 		this.#onClosed = handler
 	}
 
+	/** Closes the message port and calls the closed handler once. */
 	close(): void {
 		if (this.#closed) return
 		this.#closed = true

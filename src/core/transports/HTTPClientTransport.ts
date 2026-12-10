@@ -128,6 +128,7 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 		return false
 	}
 
+	/** Opens the next connected lifetime of this request/response transport. */
 	async start(): Promise<void> {
 		// A request/response transport opens no long-lived connection — `send` issues each
 		// `fetch` on demand. There is nothing to arm; opening the next connected lifetime is all
@@ -135,6 +136,7 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 		this.#lifetime ??= new HTTPLifetime()
 	}
 
+	/** Sends one JSON-RPC message as an HTTP request and emits each reply message. */
 	async send(message: JSONRPCMessage): Promise<void> {
 		this.#stamp(message)
 		const signal = this.#lifetime?.signal
@@ -151,6 +153,7 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 	// `close`, so a reconnect's `initialize` POST carries no `mcp-protocol-version` header (the
 	// captured `session` is untouched). Idempotent: a second `close` on a transport this one
 	// already ended releases nothing and emits nothing.
+	/** Aborts every request still on the wire and ends the connected lifetime. */
 	async close(): Promise<void> {
 		const lifetime = this.#lifetime
 		if (lifetime === undefined) return
@@ -228,8 +231,8 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 					: {}),
 			}
 		}
-		const protocol = this.#lifetime?.protocol
-		return protocol === undefined ? {} : { [MCP_PROTOCOL_VERSION_HEADER]: protocol }
+		const version = this.#lifetime?.version
+		return version === undefined ? {} : { [MCP_PROTOCOL_VERSION_HEADER]: version }
 	}
 
 	// Decode a reply and emit each carried message. A 202 (notification accepted) has no
@@ -259,7 +262,7 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 
 	// Capture the negotiated SUPPORTED protocol from the initialize result before emitting
 	// the message, so the next request carries its required protocol-version header; any
-	// other value (missing or unsupported) leaves the lifetime's protocol unchanged. A
+	// other value (missing or unsupported) leaves the lifetime's version unchanged. A
 	// `tools/list` answer additionally passes through `#select`, which is where SEP-2243's
 	// client-side exclusion happens — before the caller ever sees the result.
 	#capture(message: JSONRPCMessage, sent: JSONRPCMessage): void {

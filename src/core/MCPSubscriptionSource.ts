@@ -6,12 +6,46 @@ import type {
 	MCPServerOptions,
 	MCPSubscriptionFilter,
 	MCPSubscriptionOptions,
+	MCPSubscriptionSourceInterface,
+	MCPSubscriptionSourceOptions,
 } from './types.js'
+import { isRecord, requiredOption, resolveOptionFields } from '@orkestrel/contract'
+import { DEFAULT_MCP_LIMITS } from './constants.js'
 import { matchesSubscriptionNotification } from './helpers.js'
 import { parseJSONRPCMessage } from './parsers.js'
+import { isMCPSubscriptionFilter } from './validators.js'
 
-/** Owns one subscription producer, its registry listeners, and its unread registry frame. */
-export class MCPSubscriptionSource {
+/**
+ * Owns one subscription producer, its registry listeners, and its unread registry frame.
+ *
+ * @remarks
+ * The source opens the consumer's producer and the tools-registry listeners when its `stream`
+ * starts, and releases every one of them when the request's signal aborts. Registry changes
+ * coalesce while one `notifications/tools/list_changed` frame remains unread, and producer
+ * frames are owned and matched against the honoured filter before they reach the stream.
+ *
+ * @example
+ * ```ts
+ * import { DEFAULT_MCP_LIMITS, MCPSubscriptionSource } from '@orkestrel/mcp'
+ * import { createToolManager } from '@orkestrel/tool'
+ *
+ * const server = {
+ *   identity: { name: 'example', version: '1.0.0' },
+ *   tools: createToolManager(),
+ * }
+ * const source = new MCPSubscriptionSource(server, {
+ *   notifications: {},
+ *   request: { signal: new AbortController().signal },
+ *   limit: DEFAULT_MCP_LIMITS,
+ * })
+ * for await (const notification of source.stream) {
+ *   if (notification === undefined) continue
+ *   source.consume(notification)
+ * }
+ * source.raise()
+ * ```
+ */
+export class MCPSubscriptionSource implements MCPSubscriptionSourceInterface {
 	readonly #server: MCPServerOptions
 	readonly #limits: Required<MCPLimitOptions>
 	readonly #stream: ReadableStream<JSONRPCNotification | undefined>
@@ -19,32 +53,53 @@ export class MCPSubscriptionSource {
 	#failure: { readonly error: unknown } | undefined
 	#iterator: AsyncIterator<JSONRPCNotification> | undefined
 
-	constructor(
-		server: MCPServerOptions,
-		notifications: MCPSubscriptionFilter,
-		options: MCPMethodOptions,
-		limits: Required<MCPLimitOptions>,
-	) {
+	/**
+	 * Creates one source over the server's options and one honoured subscription.
+	 *
+	 * @param server - The server options whose tool registry and subscription producer it serves
+	 * @param options - The honoured filter, the request's lifetime, and the frame limits
+	 * @throws {ContractError} When `options` is not a plain record, lacks `notifications`,
+	 *   `request`, or `limit`, carries one that fails its shape, or names a key this bag does not
+	 *   declare
+	 */
+	constructor(server: MCPServerOptions, options: MCPSubscriptionSourceOptions) {
+		const { notifications, request, limit } = resolveOptionFields(
+			options,
+			{
+				notifications: requiredOption(isMCPSubscriptionFilter, {
+					limit: 'a subscription filter',
+				}),
+				request: requiredOption(
+					(value): value is MCPMethodOptions =>
+						isRecord(value) && value['signal'] instanceof AbortSignal,
+					{ limit: 'a record carrying an AbortSignal as its signal' },
+				),
+				limit: requiredOption(
+					(value): value is Required<MCPLimitOptions> =>
+						isRecord(value) &&
+						Object.keys(DEFAULT_MCP_LIMITS).every((key) => typeof value[key] === 'number'),
+					{ limit: 'a record of every numeric limit' },
+				),
+			},
+			{ door: 'MCPSubscriptionSource' },
+		)
 		this.#server = server
-		this.#limits = limits
+		this.#limits = limit
 		this.#stream = new ReadableStream<JSONRPCNotification | undefined>({
-			start: this.#startSubscription.bind(this, notifications, options, server.subscription),
-			pull: this.#pullSubscription.bind(this, notifications, options),
+			start: this.#startSubscription.bind(this, notifications, request, server.subscription),
+			pull: this.#pullSubscription.bind(this, notifications, request),
 		})
 	}
 
-	/** Exposes the demand-driven producer and registry queue. */
 	get stream(): ReadableStream<JSONRPCNotification | undefined> {
 		return this.#stream
 	}
 
-	/** Releases the registry coalescing mark only when its own frame was consumed. */
 	consume(notification: JSONRPCNotification): void {
 		if (notification === this.#frame) this.#frame = undefined
 	}
 
-	/** Raises a producer failure after the queued frames have drained. */
-	finish(): void {
+	raise(): void {
 		if (this.#failure !== undefined) throw this.#failure.error
 	}
 

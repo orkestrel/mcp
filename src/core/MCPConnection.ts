@@ -1,14 +1,50 @@
 import type { ContractInterface } from '@orkestrel/contract'
-import type { MCPListedTool, MCPMessageTransportInterface, MCPModernVersion } from './types.js'
+import type {
+	MCPConnectionInterface,
+	MCPConnectionOptions,
+	MCPListedTool,
+	MCPMessageTransportInterface,
+	MCPModernVersion,
+	MCPNegotiationHandler,
+} from './types.js'
 import { JSONRPC_INVALID_PARAMS } from '@orkestrel/jsonrpc'
-import { attempt, createContract, isRecord, schemaToShape } from '@orkestrel/contract'
+import {
+	attempt,
+	createContract,
+	isFunction,
+	isRecord,
+	requiredOption,
+	resolveOptionFields,
+	schemaToShape,
+} from '@orkestrel/contract'
 import { MCPError } from './errors.js'
 
 /**
  * Owns one negotiation, the close still owed for the transport it opened, and the output
  * schemas its most recent tool listing declared.
+ *
+ * @remarks
+ * The negotiation starts one microtask after the constructor returns, and a rejection or a
+ * synchronous throw from the negotiator settles it as failed. `version`, `superseded`, and
+ * `owed` then track the life of what it produced, and `adopt` and `output` own the tool-output
+ * contracts, compiled on first use.
+ *
+ * @example
+ * ```ts
+ * import { HTTPClientTransport, MCPConnection } from '@orkestrel/mcp'
+ *
+ * const transport = new HTTPClientTransport({ url: 'https://example.com/mcp' })
+ * const connection = new MCPConnection(transport, {
+ *   negotiator: async (current) => {
+ *     current.accept('2026-07-28')
+ *   },
+ * })
+ * await connection.negotiation
+ * console.log(connection.connected) // true
+ * await connection.close()
+ * ```
  */
-export class MCPConnection {
+export class MCPConnection implements MCPConnectionInterface {
 	readonly #transport: MCPMessageTransportInterface
 	readonly #negotiation: Promise<void>
 	readonly #closings = new Set<Promise<void>>()
@@ -20,12 +56,26 @@ export class MCPConnection {
 	#claimed = false
 	#closed = false
 
-	constructor(
-		transport: MCPMessageTransportInterface,
-		negotiate: (connection: MCPConnection) => Promise<void>,
-	) {
+	/**
+	 * Creates one connection over the transport it will close, and starts its negotiation.
+	 *
+	 * @param transport - The transport the negotiation opens and this connection closes
+	 * @param options - The negotiator to run one microtask after construction
+	 * @throws {ContractError} When `options` is not a plain record, lacks `negotiator`, carries a
+	 *   `negotiator` that is not a function, or names a key this bag does not declare
+	 */
+	constructor(transport: MCPMessageTransportInterface, options: MCPConnectionOptions) {
+		const { negotiator } = resolveOptionFields(
+			options,
+			{
+				negotiator: requiredOption((value): value is MCPNegotiationHandler => isFunction(value), {
+					limit: 'a function',
+				}),
+			},
+			{ door: 'MCPConnection' },
+		)
 		this.#transport = transport
-		this.#negotiation = Promise.resolve().then(() => negotiate(this))
+		this.#negotiation = Promise.resolve().then(() => negotiator(this))
 		void this.#negotiation.then(
 			() => this.#settle(),
 			() => this.#settle(),
