@@ -97,36 +97,36 @@
 		"test:tree": "vitest run --config vite.config.ts --no-cache --project tree"
 	},
 	"dependencies": {
-		"@orkestrel/codec": "^0.0.18",
-		"@orkestrel/contract": "^0.0.30",
-		"@orkestrel/emitter": "^0.0.22",
-		"@orkestrel/jsonrpc": "^0.0.9",
-		"@orkestrel/process": "^0.0.26",
-		"@orkestrel/sse": "^0.0.21",
-		"@orkestrel/tool": "^0.0.30",
-		"@orkestrel/websocket": "^0.0.25"
+		"@orkestrel/codec": "^0.0.19",
+		"@orkestrel/contract": "^0.0.31",
+		"@orkestrel/emitter": "^0.0.23",
+		"@orkestrel/jsonrpc": "^0.0.10",
+		"@orkestrel/process": "^0.0.27",
+		"@orkestrel/sse": "^0.0.22",
+		"@orkestrel/tool": "^0.0.31",
+		"@orkestrel/websocket": "^0.0.26"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.61.0",
 		"@modelcontextprotocol/conformance": "0.2.0-alpha.11",
-		"@orkestrel/guide": "^0.0.39",
-		"@orkestrel/probe": "^0.0.36",
-		"@orkestrel/router": "^0.0.29",
-		"@orkestrel/scaffold": "^0.0.162",
-		"@orkestrel/server": "^0.0.35",
-		"@orkestrel/test": "^0.0.58",
+		"@orkestrel/guide": "^0.0.40",
+		"@orkestrel/probe": "^0.0.37",
+		"@orkestrel/router": "^0.0.30",
+		"@orkestrel/scaffold": "^0.0.163",
+		"@orkestrel/server": "^0.0.36",
+		"@orkestrel/test": "^0.0.59",
 		"@types/node": "^24.19.5",
 		"@vitest/browser-playwright": "^5.1.2",
 		"oxfmt": "^0.82.0",
 		"oxlint": "1.96.0",
-		"playwright": "^1.65.2",
+		"playwright": "^1.66.0",
 		"typescript": "^7.0.2",
 		"vite": "^8.4.2",
 		"vitest": "^5.1.2"
 	},
 	"peerDependencies": {
-		"@orkestrel/router": "^0.0.29",
-		"@orkestrel/server": "^0.0.35"
+		"@orkestrel/router": "^0.0.30",
+		"@orkestrel/server": "^0.0.36"
 	},
 	"engines": {
 		"node": ">=22.18.0"
