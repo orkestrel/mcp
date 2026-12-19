@@ -80,4 +80,85 @@ describe('MCPServerBinding', () => {
 			tools.destroy()
 		}
 	})
+
+	it('aborts both concurrent requests that share the same id on cancellation', async () => {
+		const signals: AbortSignal[] = []
+		const tools = createToolManager()
+		tools.add(
+			createTool({
+				name: 'park-dup',
+				execute: async (_arguments, context) => {
+					signals.push(context.signal)
+					await waitForAbort(context.signal)
+					return undefined
+				},
+			}),
+		)
+		const server = createMCPServer({ identity: { name: 'binding', version: '1' }, tools })
+		const carrier = createMemoryTransport()
+		const binding = new MCPServerBinding(server, carrier)
+		try {
+			const request = modernRequest('tools/call', 7)
+			const wire = JSON.stringify({
+				...request,
+				params: { ...request.params, name: 'park-dup', arguments: {} },
+			})
+			carrier.deliver(wire)
+			carrier.deliver(wire)
+			await waitForCondition('both duplicate requests to enter tool', () => signals.length === 2)
+
+			carrier.deliver(
+				JSON.stringify({
+					jsonrpc: '2.0',
+					method: 'notifications/cancelled',
+					params: { requestId: 7 },
+				}),
+			)
+			expect(signals[0]?.aborted).toBe(true)
+			expect(signals[1]?.aborted).toBe(true)
+			await waitForDelay()
+			expect(carrier.sent).toEqual([])
+		} finally {
+			binding.stop()
+			tools.destroy()
+		}
+	})
+
+	it('aborts duplicate in-flight requests and sends nothing for id-less frames after stop', async () => {
+		const signals: AbortSignal[] = []
+		const tools = createToolManager()
+		tools.add(
+			createTool({
+				name: 'park-stop',
+				execute: async (_arguments, context) => {
+					signals.push(context.signal)
+					await waitForAbort(context.signal)
+					return undefined
+				},
+			}),
+		)
+		const server = createMCPServer({ identity: { name: 'binding', version: '1' }, tools })
+		const carrier = createMemoryTransport()
+		const binding = new MCPServerBinding(server, carrier)
+		try {
+			const request = modernRequest('tools/call', 7)
+			const wire = JSON.stringify({
+				...request,
+				params: { ...request.params, name: 'park-stop', arguments: {} },
+			})
+			carrier.deliver(wire)
+			carrier.deliver(wire)
+			await waitForCondition('both duplicate requests to enter tool', () => signals.length === 2)
+			carrier.deliver('{')
+			binding.stop()
+			await waitForDelay()
+
+			expect(signals[0]?.aborted).toBe(true)
+			expect(signals[1]?.aborted).toBe(true)
+			expect(carrier.sent).toEqual([])
+		} finally {
+			binding.stop()
+			tools.destroy()
+		}
+	})
 })

@@ -78,7 +78,7 @@ export class MCPLegacyClientTransport implements MCPMessageTransportInterface {
 		this.#pin = requested
 		this.#timeout = options?.timeout ?? DEFAULT_MCP_REQUEST_TIMEOUT
 		transport.emitter.on('message', (message) => this.#receive(message))
-		transport.emitter.on('close', () => this.#emitter.emit('close'))
+		transport.emitter.on('close', () => this.#dropSession(true))
 		transport.emitter.on('error', (error) => this.#emitter.emit('error', error))
 	}
 
@@ -96,16 +96,30 @@ export class MCPLegacyClientTransport implements MCPMessageTransportInterface {
 
 	/** Starts the wrapped transport and runs the legacy handshake over it. */
 	async start(): Promise<void> {
+		const previous = this.#session
 		const session = new MCPLegacySession()
+		void session.response.catch(() => undefined)
 		this.#session = session
-		await this.#transport.start()
+		previous?.expire(new MCPError('Legacy MCP transport closed', MCP_UNSUPPORTED_VERSION))
 		try {
+			await this.#transport.start()
+		} catch (error) {
+			if (this.#session === session) this.#session = undefined
+			throw error
+		}
+		try {
+			if (this.#session !== session) {
+				throw new MCPError('Legacy MCP transport closed', MCP_UNSUPPORTED_VERSION)
+			}
 			await this.#initialize(session)
 		} catch (error) {
-			try {
-				await this.#transport.close()
-			} catch (fault) {
-				this.#emitter.emit('error', fault)
+			if (this.#session === session) {
+				this.#session = undefined
+				try {
+					await this.#transport.close()
+				} catch (fault) {
+					this.#emitter.emit('error', fault)
+				}
 			}
 			throw error
 		}
@@ -161,8 +175,15 @@ export class MCPLegacyClientTransport implements MCPMessageTransportInterface {
 	 * @returns Resolves after the wrapped transport closes
 	 */
 	async close(): Promise<void> {
-		this.#session = undefined
+		this.#dropSession(false)
 		await this.#transport.close()
+	}
+
+	#dropSession(emit: boolean): void {
+		const session = this.#session
+		this.#session = undefined
+		session?.expire(new MCPError('Legacy MCP transport closed', MCP_UNSUPPORTED_VERSION))
+		if (emit) this.#emitter.emit('close')
 	}
 
 	async #initialize(session: MCPLegacySession): Promise<void> {
@@ -176,6 +197,9 @@ export class MCPLegacyClientTransport implements MCPMessageTransportInterface {
 				clientInfo: this.#client,
 			},
 		})
+		if (this.#session !== session) {
+			throw new MCPError('Legacy MCP transport closed', MCP_UNSUPPORTED_VERSION)
+		}
 		const deadline = AbortSignal.timeout(this.#timeout)
 		deadline.addEventListener(
 			'abort',
@@ -189,7 +213,13 @@ export class MCPLegacyClientTransport implements MCPMessageTransportInterface {
 			{ once: true },
 		)
 		const response = await session.response
+		if (this.#session !== session) {
+			throw new MCPError('Legacy MCP transport closed', MCP_UNSUPPORTED_VERSION)
+		}
 		this.#accept(session, response)
+		if (this.#session !== session) {
+			throw new MCPError('Legacy MCP transport closed', MCP_UNSUPPORTED_VERSION)
+		}
 		await this.#write({ jsonrpc: '2.0', method: 'notifications/initialized' })
 	}
 

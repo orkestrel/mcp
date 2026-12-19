@@ -31,6 +31,7 @@ import type {
 	MCPServerOptions,
 	MCPTaskOptions,
 	MCPTextStream,
+	MCPTextStreamControllerInterface,
 } from '@src/core'
 import type { JSONValue } from '@orkestrel/contract'
 import type { EmitterErrorHandler } from '@orkestrel/emitter'
@@ -4814,4 +4815,54 @@ export function createClientLifecycleScenarios(
 			},
 		}
 	})
+}
+
+/** Wraps a text stream controller so `controller.abort()` fires right after each `next()` resolves. */
+class AbortingTextStream implements MCPTextStreamControllerInterface {
+	readonly #source: MCPTextStreamControllerInterface
+	readonly #controller: AbortController
+	readonly #closure: AbortController
+
+	constructor(controller: AbortController, closure: AbortController) {
+		this.#source = createTextController(
+			createReplyStream([MCP_HELPER_PROGRESS], MCP_HELPER_TERMINAL),
+		)
+		this.#controller = controller
+		this.#closure = closure
+	}
+
+	async next(): Promise<IteratorResult<string, string>> {
+		const result = await this.#source.next()
+		this.#controller.abort()
+		return result
+	}
+
+	return(value: string | PromiseLike<string>): Promise<IteratorResult<string, string>> {
+		return this.#source.return(value)
+	}
+
+	throw(error?: unknown): Promise<IteratorResult<string, string>> {
+		return this.#source.throw(error)
+	}
+
+	stop(): void {
+		this.#source.stop()
+	}
+
+	[Symbol.asyncIterator](): AsyncGenerator<string, string, unknown> {
+		return this.#source[Symbol.asyncIterator]()
+	}
+
+	async [Symbol.asyncDispose](): Promise<void> {
+		this.#closure.abort()
+		await this.#source[Symbol.asyncDispose]()
+	}
+}
+
+/** Wraps a text stream controller so `controller.abort()` fires right after each `next()` resolves. */
+export function createAbortingTextStream(
+	controller: AbortController,
+	closure: AbortController,
+): MCPTextStreamControllerInterface {
+	return new AbortingTextStream(controller, closure)
 }

@@ -1990,6 +1990,7 @@ export function readCancelledId(message: JSONRPCMessage): JSONRPCId | undefined 
  *
  * @param stream - The controlled serialized held-open result to write out and then end
  * @param transport - The duplex channel to write each message to
+ * @param signal - Optional abort signal checked before reading and before sending each frame
  * @returns Resolves after the terminating response has been sent and the exchange has ended
  *
  * @example
@@ -2001,10 +2002,13 @@ export function readCancelledId(message: JSONRPCMessage): JSONRPCId | undefined 
 export async function sendStream(
 	stream: MCPTextStreamControllerInterface,
 	transport: MCPTransportInterface,
+	signal?: AbortSignal,
 ): Promise<void> {
 	try {
 		while (true) {
+			if (signal?.aborted) break
 			const next = await stream.next()
+			if (signal?.aborted) break
 			const done = next.done
 			await transport.send(next.value)
 			if (done) break

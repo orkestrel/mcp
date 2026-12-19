@@ -522,4 +522,41 @@ describe('HTTPClientTransport — the x-mcp-header contract', () => {
 		expect(first.get('mcp-param-region')).toBe('us-west1')
 		expect(second.get('mcp-param-priority')).toBe('3')
 	})
+
+	it('ignores a stale generation response that resolves after close and restart', async () => {
+		const headers: Headers[] = []
+		const messages: JSONRPCMessage[] = []
+		const first = new MCPFixtureCell<((response: Response) => void) | undefined>(undefined)
+		const transport = new HTTPClientTransport({
+			url: 'http://127.0.0.1:1/mcp',
+			fetch: (_input, init) => {
+				headers.push(new Headers(init?.headers))
+				if (headers.length === 1) {
+					return new Promise<Response>((resolve) => {
+						first.value = resolve
+					})
+				}
+				return Promise.resolve(new Response(null, { status: 202 }))
+			},
+		})
+		transport.emitter.on('message', (message) => messages.push(message))
+
+		const pending = transport.send({ jsonrpc: '2.0', id: 0, method: 'initialize' })
+		await transport.close()
+		await transport.start()
+		if (first.value === undefined) throw new Error('the transport issued no initialize request')
+		first.value(
+			Response.json(
+				{ jsonrpc: '2.0', id: 0, result: { protocolVersion: '2025-11-25' } },
+				{ headers: { 'mcp-session-id': 'sess-1' } },
+			),
+		)
+		await pending
+		await transport.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+
+		expect(messages).toEqual([])
+		expect(transport.session).toBeUndefined()
+		expect(headers[1]?.get('mcp-protocol-version')).toBeNull()
+		await transport.close()
+	})
 })

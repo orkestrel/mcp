@@ -529,6 +529,28 @@ describe('the registry this handle follows after publishing it', () => {
 		expect(fixture.registrations().map((entry) => entry.tool.name)).toEqual(['lookup'])
 	})
 
+	it('skips a queued sync for an unfollowed manager after publish switches managers', async () => {
+		const { fixture, bridge } = createBridge()
+		const first = createDescribedTools(5)
+		const second = createToolManager()
+		second.add(createTool({ name: 'lookup', description: 'Looks up', execute: () => 'second' }))
+		const resume = fixture.suspend()
+		const trace = traceRegistrations(fixture)
+		const publishingFirst = bridge.publish(first)
+		await waitForCondition(
+			'the first publication to reach the suspended registry',
+			() => fixture.holding() === 1,
+		)
+
+		first.add(createTool({ name: 'stale', description: 'Never registered', execute: () => 1 }))
+		const publishingSecond = bridge.publish(second)
+		resume()
+		await Promise.all([publishingFirst, publishingSecond])
+
+		expect(trace.calls.flatMap(([names]) => names)).not.toContain('stale')
+		expect(fixture.registrations().map((entry) => entry.tool.name)).toEqual(['lookup'])
+	})
+
 	it('preserves an addition made by an earlier clear listener', async () => {
 		const { fixture, bridge } = createBridge()
 		const tools = createDescribedTools(5)

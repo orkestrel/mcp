@@ -545,4 +545,78 @@ describe('MCPLegacyClientTransport', () => {
 
 		expect(peer.violations).toEqual(['modern metadata reached tools/list'])
 	})
+
+	it('settles a parked handshake promptly on close and ignores its late teardown during reconnect', async () => {
+		const peer = createLegacyPeer({
+			drop: (method, count) => method === 'initialize' && count === 1,
+		})
+		const adapter = createMCPLegacyClientTransport(peer, { timeout: 5_000 })
+		const first = adapter.start()
+		await waitForDelay()
+		await adapter.close()
+
+		await expect(
+			Promise.race([
+				first.then(() => 'settled').catch(() => 'settled'),
+				waitForDelay(200).then(() => 'pending'),
+			]),
+		).resolves.toBe('settled')
+
+		await adapter.start()
+		expect(peer.lifecycle).toEqual(['start', 'close', 'start'])
+		await adapter.close()
+	})
+
+	it('settles a parked handshake on spontaneous peer close and clears discovery on post-handshake close', async () => {
+		const messages: JSONRPCMessage[] = []
+		const peer = createLegacyPeer({
+			drop: (method) => method === 'initialize',
+		})
+		const adapter = createMCPLegacyClientTransport(peer, { timeout: 5_000 })
+		const starting = adapter.start()
+		await waitForDelay()
+		peer.emitter.emit('close')
+
+		await expect(
+			Promise.race([
+				starting.then(() => 'settled').catch(() => 'settled'),
+				waitForDelay(200).then(() => 'pending'),
+			]),
+		).resolves.toBe('settled')
+
+		const connectedPeer = createLegacyPeer()
+		const connectedAdapter = createMCPLegacyClientTransport(connectedPeer, { timeout: 5_000 })
+		connectedAdapter.emitter.on('message', (message) => messages.push(message))
+		await connectedAdapter.start()
+		connectedPeer.emitter.emit('close')
+		await connectedAdapter.send({ jsonrpc: '2.0', id: 42, method: 'server/discover' })
+		expect(messages).toMatchObject([
+			{
+				id: 42,
+				error: { message: 'Legacy MCP transport has not completed its handshake' },
+			},
+		])
+	})
+
+	it('clears the session when notifications/initialized fails so discovery refuses', async () => {
+		const messages: JSONRPCMessage[] = []
+		const peer = createLegacyPeer({
+			reply: (request) =>
+				request.method === 'notifications/initialized'
+					? new Error('initialized notification failed')
+					: undefined,
+		})
+		const adapter = createMCPLegacyClientTransport(peer)
+		adapter.emitter.on('message', (message) => messages.push(message))
+
+		await expect(adapter.start()).rejects.toThrow('initialized notification failed')
+		await adapter.send({ jsonrpc: '2.0', id: 43, method: 'server/discover' })
+
+		expect(messages).toMatchObject([
+			{
+				id: 43,
+				error: { message: 'Legacy MCP transport has not completed its handshake' },
+			},
+		])
+	})
 })

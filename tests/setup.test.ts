@@ -51,6 +51,7 @@ import {
 	completeFixtureHandshake,
 	connectTaskClient,
 	countFrames,
+	createAbortingTextStream,
 	createAbortTools,
 	createAccessorSignal,
 	createAnnotatedServer,
@@ -1387,5 +1388,19 @@ describe('client lifecycle matrix probe', () => {
 		expect(probe).toBeInstanceOf(ClientLifecycleProbe)
 		await executeScenarios(scenarios, () => createClientLifecycleProbe())
 		expect(scenarios.length).toBe(14)
+	})
+})
+
+describe('aborting text stream helper', () => {
+	it('aborts the signal after next resolves and aborts closure on dispose', async () => {
+		const controller = new AbortController()
+		const closure = new AbortController()
+		const stream = createAbortingTextStream(controller, closure)
+
+		const frame = await stream.next()
+		expect(frame.done).toBe(false)
+		expect(controller.signal.aborted).toBe(true)
+		await stream[Symbol.asyncDispose]()
+		expect(closure.signal.aborted).toBe(true)
 	})
 })

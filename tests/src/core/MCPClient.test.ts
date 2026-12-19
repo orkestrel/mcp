@@ -2213,6 +2213,52 @@ describe('MCPClient — connect/disconnect ordering', () => {
 		expect(peer.lifecycle).toEqual(['start', 'close'])
 	}, 2_000)
 
+	it('skips transport.start when transport closes before the negotiation microtask', async () => {
+		const peer = createFixturePeer({
+			reply: (request) =>
+				request.method === 'server/discover' && request.id !== undefined
+					? buildPeerDiscovery(request.id)
+					: undefined,
+		})
+		const client = createMCPClient({ transport: peer })
+		const connecting = client.connect()
+		peer.emitter.emit('close')
+
+		await expect(connecting).rejects.toThrow('MCP client disconnected')
+		expect(peer.started).toBe(0)
+		expect(peer.live).toBe(0)
+		expect(client.connected).toBe(false)
+	})
+
+	it('keeps waiting on an in-flight close even after the transport emits close mid-teardown', async () => {
+		const peer = createFixturePeer({
+			reply: (request) =>
+				request.method === 'server/discover' && request.id !== undefined
+					? buildPeerDiscovery(request.id)
+					: undefined,
+			close: { hold: (count) => count === 1 },
+		})
+		const client = createMCPClient({ transport: peer, timeout: 30 })
+		await client.connect()
+
+		const disconnecting = client.disconnect()
+		await waitForCondition('close enters peer', () => peer.closed === 1)
+		peer.emitter.emit('close')
+		await expect(disconnecting).rejects.toThrow('MCP transport close timed out after 30ms')
+
+		const reconnecting = client.connect()
+		// Absence proof: give queued microtasks time to start gen 2 if release dropped `owed` while close stayed held.
+		await waitForDelay(20)
+		expect(peer.started).toBe(1)
+
+		peer.release()
+		await reconnecting
+		expect(peer.started).toBe(2)
+		expect(peer.live).toBe(1)
+		expect(client.connected).toBe(true)
+		await client.disconnect()
+	}, 2_000)
+
 	it('recovers when a close that outran its deadline finally succeeds', async () => {
 		// The same deadline, the opposite answer: close #1 resolves — successfully — after the
 		// client stopped waiting for it, so the connection IS closed and nothing is owed. A second

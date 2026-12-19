@@ -80,9 +80,9 @@ export class NodeWebSocketClientTransport implements MCPMessageTransportInterfac
 	readonly #ending = (): void => this.#onClose()
 	readonly #failure = (error: unknown): void => this.#emitter.emit('error', error)
 	#socket: NodeWebSocketInterface | undefined = undefined
-	// The upgrade on the wire. Nothing else holds it, so a `close` during the
-	// handshake can only cancel through this.
-	#request: ClientRequest | undefined = undefined
+	// Every upgrade on the wire. Tracking each request separately lets `close()` cancel
+	// overlapping handshakes without a settling attempt clearing a newer one.
+	readonly #requests = new Set<ClientRequest>()
 	#closed = false
 
 	constructor(options: NodeWebSocketClientTransportOptions) {
@@ -111,13 +111,7 @@ export class NodeWebSocketClientTransport implements MCPMessageTransportInterfac
 		// too (idempotent open).
 		if (this.#socket !== undefined) return
 		this.#closed = false
-		try {
-			await this.#connect(this.#toHTTPURL(), randomBytes(16).toString('base64'))
-		} finally {
-			// Whatever the handshake did, it is no longer on the wire, so nothing is left for a
-			// later `close` to cancel.
-			this.#request = undefined
-		}
+		await this.#connect(this.#toHTTPURL(), randomBytes(16).toString('base64'))
 	}
 
 	/** Sends one JSON-RPC message as a text frame on the open socket. */
@@ -144,7 +138,8 @@ export class NodeWebSocketClientTransport implements MCPMessageTransportInterfac
 		// The upgrade still on the wire is this transport's to cancel. Without it a close during
 		// the handshake waits out the peer, and the socket that finally arrives is destroyed long
 		// after the caller was told the transport had ended.
-		this.#request?.destroy()
+		for (const request of this.#requests) request.destroy()
+		this.#requests.clear()
 		const socket = this.#socket
 		this.#release()
 		this.#socket = undefined
@@ -153,70 +148,70 @@ export class NodeWebSocketClientTransport implements MCPMessageTransportInterfac
 	}
 
 	// Run the RFC 6455 client handshake and bind the socket it produces. Split from `start` so
-	// the retained request is cleared on every settlement path, including a rejection.
+	// each retained request is cleared on every settlement path, including a rejection.
 	async #connect(url: URL, key: string): Promise<void> {
 		const secure = url.protocol === 'https:'
 		const send = secure ? httpsRequest : httpRequest
-		await new Promise<void>((resolve, reject) => {
-			const request = send({
-				hostname: url.hostname,
-				port: url.port.length > 0 ? Number(url.port) : secure ? 443 : 80,
-				path: `${url.pathname}${url.search}`,
-				headers: {
-					Connection: 'Upgrade',
-					Upgrade: 'websocket',
-					'Sec-WebSocket-Key': key,
-					'Sec-WebSocket-Version': WEBSOCKET_VERSION,
-					'Sec-WebSocket-Protocol': MCP_WEBSOCKET_SUBPROTOCOL,
-					...this.#headers,
-				},
-			})
-			this.#request = request
-
-			// The server accepted the upgrade: validate the handshake accept, then wrap the
-			// raw socket in a CLIENT-mode NodeWebSocket (masks its frames).
-			request.on('upgrade', (response: IncomingMessage, socket: Duplex, head: Buffer) => {
-				const accept = response.headers['sec-websocket-accept']
-				if (!isString(accept) || accept !== computeWebSocketAccept(key)) {
-					socket.destroy()
-					reject(new Error('WebSocket handshake failed: Sec-WebSocket-Accept mismatch'))
-					return
-				}
-				// RE-ASK. Every state the guard at the top of `start()` read is stale by this point: this
-				// handshake suspended across a real TCP connect and HTTP upgrade, during which a
-				// second `start()` may have installed its own socket or `close()` may have ended the
-				// transport. Nobody wants this one, so DESTROY it rather than binding a second,
-				// never-closed peer that keeps re-emitting frames at a transport that has moved on.
-				// `start()` still resolves: the winner (or the close) is the outcome the caller asked
-				// for, not a failure.
-				if (this.#closed || this.#socket !== undefined) {
-					socket.destroy()
-					resolve()
-					return
-				}
-				const ws = createNodeWebSocket({ socket, head })
-				this.#socket = ws
-				this.#bind(ws)
-				resolve()
-			})
-
-			// A plain (non-101) response means the server declined the upgrade.
-			request.on('response', (response) => {
-				response.resume()
-				reject(new Error(`WebSocket upgrade declined with status ${response.statusCode ?? 0}`))
-			})
-			// A connection-level failure (refused, DNS, reset) — or the reset that follows the
-			// fault: the caller asked for the transport to end, and it has.
-			// (`close()` earlier destroyed this request, which IS that close arriving rather than a fault.)
-			request.on('error', (error) => {
-				if (this.#closed) {
-					resolve()
-					return
-				}
-				reject(isError(error) ? error : new Error(String(error)))
-			})
-			request.end()
+		const request = send({
+			hostname: url.hostname,
+			port: url.port.length > 0 ? Number(url.port) : secure ? 443 : 80,
+			path: `${url.pathname}${url.search}`,
+			headers: {
+				Connection: 'Upgrade',
+				Upgrade: 'websocket',
+				'Sec-WebSocket-Key': key,
+				'Sec-WebSocket-Version': WEBSOCKET_VERSION,
+				'Sec-WebSocket-Protocol': MCP_WEBSOCKET_SUBPROTOCOL,
+				...this.#headers,
+			},
 		})
+		this.#requests.add(request)
+		try {
+			await new Promise<void>((resolve, reject) => {
+				// The server accepted the upgrade: validate the handshake accept, then wrap the
+				// raw socket in a CLIENT-mode NodeWebSocket (masks its frames).
+				request.on('upgrade', (response: IncomingMessage, socket: Duplex, head: Buffer) => {
+					const accept = response.headers['sec-websocket-accept']
+					if (!this.#requests.has(request) || this.#closed || this.#socket !== undefined) {
+						socket.destroy()
+						resolve()
+						return
+					}
+					if (!isString(accept) || accept !== computeWebSocketAccept(key)) {
+						socket.destroy()
+						reject(new Error('WebSocket handshake failed: Sec-WebSocket-Accept mismatch'))
+						return
+					}
+					const ws = createNodeWebSocket({ socket, head })
+					this.#socket = ws
+					this.#bind(ws)
+					resolve()
+				})
+
+				// A plain (non-101) response means the server declined the upgrade.
+				request.on('response', (response) => {
+					response.resume()
+					if (!this.#requests.has(request) || this.#closed) {
+						resolve()
+						return
+					}
+					reject(new Error(`WebSocket upgrade declined with status ${response.statusCode ?? 0}`))
+				})
+				// A connection-level failure (refused, DNS, reset) — or the reset that follows the
+				// fault: the caller asked for the transport to end, and it has.
+				// (`close()` earlier destroyed this request, which IS that close arriving rather than a fault.)
+				request.on('error', (error) => {
+					if (!this.#requests.has(request) || this.#closed) {
+						resolve()
+						return
+					}
+					reject(isError(error) ? error : new Error(String(error)))
+				})
+				request.end()
+			})
+		} finally {
+			this.#requests.delete(request)
+		}
 	}
 
 	// Bridge the upgraded socket's events onto the transport: a text frame → `message`

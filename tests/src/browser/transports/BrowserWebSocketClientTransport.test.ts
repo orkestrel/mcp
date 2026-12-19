@@ -157,4 +157,23 @@ describe('BrowserWebSocketClientTransport — a send the channel cannot carry re
 			'WebSocket transport is not connected',
 		)
 	})
+
+	it('discards queued sends and refuses later sends after a failed handshake', async () => {
+		const transport = new BrowserWebSocketClientTransport({ url: 'ws://127.0.0.1:1/mcp' })
+		await transport.send(createJSONRPCRequest({ method: 'ping', id: 90 }))
+
+		await expect(transport.start()).rejects.toThrow('WebSocket connection failed')
+		await expect(transport.send(createJSONRPCRequest({ method: 'ping', id: 91 }))).rejects.toThrow(
+			'WebSocket transport is not connected',
+		)
+	})
+
+	it('shares the in-flight handshake across concurrent start calls', async () => {
+		const transport = new BrowserWebSocketClientTransport({ url: 'ws://127.0.0.1:1/mcp' })
+		const first = transport.start()
+		const second = transport.start()
+
+		await expect(first).rejects.toThrow('WebSocket connection failed')
+		await expect(second).rejects.toThrow('WebSocket connection failed')
+	})
 })

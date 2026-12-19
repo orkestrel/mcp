@@ -12,6 +12,7 @@ import {
 	MCP_HELPER_PROGRESS,
 	MCP_HELPER_TERMINAL,
 	MCP_PUBLISHED_PREDICATES,
+	createAbortingTextStream,
 	createReplyStream,
 	createHeldReply,
 	createParkedReply,
@@ -1148,6 +1149,18 @@ describe('sendStream — ends the exchange on every exit', () => {
 			JSON.stringify(MCP_HELPER_PROGRESS),
 			JSON.stringify(MCP_HELPER_TERMINAL),
 		])
+		expect(closure.signal.aborted).toBe(true)
+	})
+
+	it('skips sending a frame resolved right as the abort signal fires and disposes the stream', async () => {
+		const transport = createMemoryTransport()
+		const closure = new AbortController()
+		const controller = new AbortController()
+		const stream = createAbortingTextStream(controller, closure)
+
+		await sendStream(stream, transport, controller.signal)
+
+		expect(transport.sent).toEqual([])
 		expect(closure.signal.aborted).toBe(true)
 	})
 })

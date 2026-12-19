@@ -121,7 +121,7 @@ export class MCPConnection implements MCPConnectionInterface {
 
 	release(): void {
 		this.supersede()
-		this.#closed = true
+		if (this.#closings.size === 0) this.#closed = true
 	}
 
 	// One complete listing replaces the last, so a tool it no longer declares an output for is

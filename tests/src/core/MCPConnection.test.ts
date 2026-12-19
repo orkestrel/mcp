@@ -51,6 +51,31 @@ describe('MCPConnection', () => {
 		expect(peer.closed).toBe(0)
 	})
 
+	it('keeps owed true when release runs while a transport close is still in flight', async () => {
+		const peer = createFixturePeer({
+			reply: () => undefined,
+			close: { hold: () => true },
+		})
+		const connection = new MCPConnection(peer, {
+			negotiator: async (current) => {
+				await peer.start()
+				current.claim()
+				current.accept('2026-07-28')
+			},
+		})
+		await connection.negotiation
+		const closing = connection.close()
+		expect(peer.closed).toBe(1)
+
+		connection.release()
+		expect(connection.owed).toBe(true)
+
+		peer.release()
+		await closing
+		expect(connection.owed).toBe(false)
+		expect(peer.live).toBe(0)
+	})
+
 	it('settles a synchronous negotiator throw as a failed negotiation', async () => {
 		const peer = createFixturePeer({ reply: () => undefined })
 		const failure = new Error('negotiator threw')

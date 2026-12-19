@@ -889,6 +889,7 @@ export class MCPClient implements MCPClientInterface {
 	}
 
 	async #negotiate(connection: MCPConnectionInterface): Promise<void> {
+		if (connection.superseded) throw new Error('MCP client disconnected')
 		await this.#transport.start()
 		connection.claim()
 		try {

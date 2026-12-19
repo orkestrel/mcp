@@ -391,4 +391,51 @@ describe('NodeWebSocketClientTransport — close releases what the connect acqui
 		expect(messages).toHaveLength(1)
 		expect(errors).toEqual([])
 	})
+
+	it('resolves a cancelled upgrade after restart and still cancels the new upgrade on close', async () => {
+		const peer = await startUpgradeServer({ delay: 400 })
+		teardown.add(() => peer.stop())
+		const transport = createNodeWebSocketClientTransport({ url: `${peer.base}/mcp` })
+
+		const first = transport.start()
+		await waitForDelay(30)
+		await transport.close()
+		const second = transport.start()
+		await waitForDelay(30)
+
+		await expect(
+			Promise.race([
+				first.then(() => 'resolved').catch(() => 'rejected'),
+				waitForDelay(120).then(() => 'pending'),
+			]),
+		).resolves.toBe('resolved')
+
+		await transport.close()
+		await expect(
+			Promise.race([
+				second.then(() => 'resolved').catch(() => 'rejected'),
+				waitForDelay(120).then(() => 'pending'),
+			]),
+		).resolves.toBe('resolved')
+		expect(peer.open).toBe(0)
+	})
+
+	it('cancels both concurrent pending upgrades on close and resolves both starts', async () => {
+		const peer = await startUpgradeServer({ delay: 400 })
+		teardown.add(() => peer.stop())
+		const transport = createNodeWebSocketClientTransport({ url: `${peer.base}/mcp` })
+
+		const first = transport.start()
+		const second = transport.start()
+		await waitForDelay(30)
+		await transport.close()
+
+		await expect(
+			Promise.race([
+				Promise.all([first, second]).then(() => 'resolved'),
+				waitForDelay(120).then(() => 'pending'),
+			]),
+		).resolves.toBe('resolved')
+		expect(peer.open).toBe(0)
+	})
 })

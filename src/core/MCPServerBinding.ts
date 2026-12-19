@@ -7,7 +7,8 @@ import { decodeBoundedMessage, readCancelledId, sendStream } from './helpers.js'
 export class MCPServerBinding implements MCPBindingInterface {
 	readonly #server: MCPDispatcherInterface
 	readonly #transport: MCPTransportInterface
-	readonly #live = new Map<JSONRPCId, AbortController>()
+	readonly #live = new Map<JSONRPCId, Set<AbortController>>()
+	readonly #requests = new Set<AbortController>()
 	#active = true
 
 	constructor(server: MCPDispatcherInterface, transport: MCPTransportInterface) {
@@ -26,7 +27,8 @@ export class MCPServerBinding implements MCPBindingInterface {
 
 	#close(): void {
 		this.#active = false
-		for (const pending of this.#live.values()) pending.abort()
+		for (const pending of this.#requests) pending.abort()
+		this.#requests.clear()
 		this.#live.clear()
 	}
 
@@ -38,21 +40,26 @@ export class MCPServerBinding implements MCPBindingInterface {
 		})
 		const cancelled = decoded === undefined ? undefined : readCancelledId(decoded)
 		if (cancelled !== undefined) {
-			this.#live.get(cancelled)?.abort()
+			for (const pending of this.#live.get(cancelled) ?? []) pending.abort()
 			return
 		}
 		const id = decoded === undefined || !('method' in decoded) ? undefined : decoded.id
 		const request = new AbortController()
-		if (id !== undefined) this.#live.set(id, request)
+		this.#requests.add(request)
+		if (id !== undefined) {
+			const group = this.#live.get(id) ?? new Set<AbortController>()
+			group.add(request)
+			this.#live.set(id, group)
+		}
 		try {
 			const answer = await this.#server.handle(message, { signal: request.signal })
 			if (answer === undefined) return
 			if (isString(answer)) {
-				if (!request.signal.aborted) await this.#transport.send(answer)
-			} else if (request.signal.aborted) await answer[Symbol.asyncDispose]()
-			else await sendStream(answer, this.#transport)
+				if (this.#active && !request.signal.aborted) await this.#transport.send(answer)
+			} else if (!this.#active || request.signal.aborted) await answer[Symbol.asyncDispose]()
+			else await sendStream(answer, this.#transport, request.signal)
 		} catch (error) {
-			if (!request.signal.aborted) {
+			if (this.#active && !request.signal.aborted) {
 				try {
 					this.#server.emitter.emit('error', error)
 				} catch {
@@ -60,7 +67,14 @@ export class MCPServerBinding implements MCPBindingInterface {
 				}
 			}
 		} finally {
-			if (id !== undefined && this.#live.get(id) === request) this.#live.delete(id)
+			this.#requests.delete(request)
+			if (id !== undefined) {
+				const group = this.#live.get(id)
+				if (group !== undefined) {
+					group.delete(request)
+					if (group.size === 0) this.#live.delete(id)
+				}
+			}
 		}
 	}
 }

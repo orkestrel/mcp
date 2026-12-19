@@ -65,6 +65,7 @@ export class BrowserWebSocketClientTransport implements MCPMessageTransportInter
 	readonly #rejection = (): void => this.#onHandshakeError()
 	#socket: WebSocket | undefined = undefined
 	#handshake: WebSocket | undefined = undefined
+	#starting: Promise<void> | undefined = undefined
 	#resolve: (() => void) | undefined = undefined
 	#reject: ((error: Error) => void) | undefined = undefined
 	#queue: string[] = []
@@ -102,6 +103,7 @@ export class BrowserWebSocketClientTransport implements MCPMessageTransportInter
 
 	/** Opens the socket and resolves once the connection is open. */
 	async start(): Promise<void> {
+		if (this.#starting !== undefined) return this.#starting
 		// Already connected — a second `connect()` short-circuits in the client, but guard here
 		// too (idempotent open).
 		if (this.#socket !== undefined) return
@@ -109,13 +111,19 @@ export class BrowserWebSocketClientTransport implements MCPMessageTransportInter
 		const socket = new WebSocket(this.#url, this.#protocols)
 		this.#socket = socket
 		this.#bind(socket)
-		await new Promise<void>((resolve, reject) => {
+		const starting = new Promise<void>((resolve, reject) => {
 			this.#handshake = socket
 			this.#resolve = resolve
 			this.#reject = reject
 			socket.addEventListener('open', this.#opening)
 			socket.addEventListener('error', this.#rejection)
 		})
+		this.#starting = starting
+		try {
+			await starting
+		} finally {
+			if (this.#starting === starting) this.#starting = undefined
+		}
 	}
 
 	/** Writes one JSON-RPC message as a text frame, queueing it until the socket opens. */
@@ -153,6 +161,7 @@ export class BrowserWebSocketClientTransport implements MCPMessageTransportInter
 		const resolve = this.#resolve
 		this.#releaseHandshake()
 		this.#release()
+		this.#starting = undefined
 		this.#socket = undefined
 		if (socket !== undefined) socket.close()
 		this.#emitter.emit('close')
@@ -206,9 +215,13 @@ export class BrowserWebSocketClientTransport implements MCPMessageTransportInter
 		const socket = this.#handshake
 		const reject = this.#reject
 		if (socket === undefined || reject === undefined || socket.readyState === WebSocket.OPEN) return
+		this.#closed = true
+		this.#queue = []
+		this.#starting = undefined
 		this.#releaseHandshake()
 		this.#release()
 		this.#socket = undefined
+		socket.close()
 		reject(new Error('WebSocket connection failed'))
 	}
 
@@ -232,8 +245,12 @@ export class BrowserWebSocketClientTransport implements MCPMessageTransportInter
 		this.#closed = true
 		// Same rule as `close()`: the ended connection takes its queue with it.
 		this.#queue = []
+		const reject = this.#reject
+		this.#starting = undefined
+		this.#releaseHandshake()
 		this.#release()
 		this.#socket = undefined
 		this.#emitter.emit('close')
+		reject?.(new Error('WebSocket connection failed'))
 	}
 }

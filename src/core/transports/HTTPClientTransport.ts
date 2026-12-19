@@ -139,13 +139,15 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 	/** Sends one JSON-RPC message as an HTTP request and emits each reply message. */
 	async send(message: JSONRPCMessage): Promise<void> {
 		this.#stamp(message)
-		const signal = this.#lifetime?.signal
+		const lifetime = this.#lifetime
+		const signal = lifetime?.signal
 		await this.#exchange(
 			message,
 			AbortSignal.any([
 				...(signal === undefined ? [] : [signal]),
 				...(this.#timeout === undefined ? [] : [AbortSignal.timeout(this.#timeout)]),
 			]),
+			lifetime,
 		)
 	}
 
@@ -158,6 +160,7 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 		const lifetime = this.#lifetime
 		if (lifetime === undefined) return
 		this.#lifetime = undefined
+		this.#generation += 1
 		lifetime.abort()
 		this.#emitter.emit('close')
 	}
@@ -173,12 +176,20 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 
 	// One request/response exchange under `signal`: `close` aborts it, and a `timeout` option
 	// composes with it so whichever fires first ends the same fetch and the same body read.
-	async #exchange(message: JSONRPCMessage, signal: AbortSignal): Promise<void> {
+	async #exchange(
+		message: JSONRPCMessage,
+		signal: AbortSignal,
+		lifetime: HTTPLifetime | undefined,
+	): Promise<void> {
 		const response = await this.#request(message, signal)
 		if (response === undefined) return
+		if (this.#lifetime !== lifetime) {
+			await response.body?.cancel().catch(() => undefined)
+			return
+		}
 		const session = response.headers.get(MCP_SESSION_HEADER)
 		if (session !== null) this.#session = session
-		await this.#deliver(response, message)
+		await this.#deliver(response, message, lifetime)
 	}
 
 	async #request(message: JSONRPCMessage, signal: AbortSignal): Promise<Response | undefined> {
@@ -240,15 +251,23 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 	// body is decoded with the core SSEParser (one or more `data:` events). A non-success reply
 	// with no valid envelope rejects with its status and body shape. A success decode failure
 	// surfaces on `error` rather than propagating out.
-	async #deliver(response: Response, sent: JSONRPCMessage): Promise<void> {
+	async #deliver(
+		response: Response,
+		sent: JSONRPCMessage,
+		lifetime: HTTPLifetime | undefined,
+	): Promise<void> {
 		if (response.status === 202) return
 		const type = response.headers.get('content-type') ?? ''
 		const decoded = await this.#decode(response, type).then(
 			(messages) => ({ messages }),
 			(error: unknown) => ({ error }),
 		)
+		if (this.#lifetime !== lifetime) {
+			if ('error' in decoded) this.#emitter.emit('error', decoded.error)
+			return
+		}
 		const messages = 'messages' in decoded ? decoded.messages : []
-		for (const message of messages) this.#capture(message, sent)
+		for (const message of messages) this.#capture(message, sent, lifetime)
 		if (!response.ok && messages.length === 0) throw buildResponseError(response, type)
 		if ('error' in decoded) this.#emitter.emit('error', decoded.error)
 	}
@@ -265,13 +284,17 @@ export class HTTPClientTransport implements MCPMessageTransportInterface {
 	// other value (missing or unsupported) leaves the lifetime's version unchanged. A
 	// `tools/list` answer additionally passes through `#select`, which is where SEP-2243's
 	// client-side exclusion happens — before the caller ever sees the result.
-	#capture(message: JSONRPCMessage, sent: JSONRPCMessage): void {
+	#capture(
+		message: JSONRPCMessage,
+		sent: JSONRPCMessage,
+		lifetime: HTTPLifetime | undefined,
+	): void {
 		if (
 			isJSONRPCResponse(message) &&
 			isRecord(message.result) &&
 			isMCPVersion(message.result['protocolVersion'])
 		) {
-			this.#lifetime?.accept(message.result['protocolVersion'])
+			lifetime?.accept(message.result['protocolVersion'])
 		}
 		this.#emitter.emit('message', this.#select(message, sent))
 	}

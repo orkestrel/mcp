@@ -279,7 +279,7 @@ export class ModelContext implements ModelContextInterface {
 		// synchronisation of its own. A mark a later change left is cleared with it, which
 		// costs one synchronisation that had already been covered and never one too few.
 		if (this.#pendingManager === tools) this.#pendingManager = undefined
-		if (this.#destroyed) return
+		if (this.#destroyed || !this.#follows(tools)) return
 		// A tool WebMCP cannot carry is skipped rather than refusing anything, because a
 		// followed change has no caller a refusal could reach. The following prune then releases
 		// the name that skip left out, so the registry advertises only what this handle can
@@ -287,9 +287,12 @@ export class ModelContext implements ModelContextInterface {
 		// cannot carry.
 		const projections = collectWebMCPProjections(tools)
 		try {
-			for (const projection of projections) await this.#reconcile(tools, projection, options)
+			for (const projection of projections) {
+				if (!this.#follows(tools)) return
+				await this.#reconcile(tools, projection, options)
+			}
 		} finally {
-			this.#prune(projections, tools)
+			if (this.#follows(tools)) this.#prune(projections, tools)
 		}
 	}
 
