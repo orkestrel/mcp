@@ -92,6 +92,7 @@ import {
 	raiseFault,
 	readBurstSubscription,
 	readClientFrames,
+	PACKAGE_ROOT,
 	readCompleteTaskResult,
 	readConformanceAnswers,
 	readConformanceDrift,
@@ -162,6 +163,8 @@ import {
 	startWsMCP,
 	sumArguments,
 	takeEvents,
+	TLA_CASES,
+	TLA_DIRECTORY,
 	triggerPush,
 	upgradeRequest,
 	waitForEvidence,
@@ -1400,5 +1403,22 @@ describe('stdio, guide, schema, and conformance helpers', () => {
 		await executeScenarios(scenarios, () => createSessionLifecycleProbe())
 		expect(scanMatrixCases(routingMatrix, cases, 'ruled')).toEqual([])
 		expect(outcome).toEqual(firstCase.observed)
+	})
+})
+
+describe('TLA_CASES', () => {
+	it('resolves PACKAGE_ROOT, TLA_DIRECTORY, and every deep-frozen spec entry', () => {
+		expect(existsSync(PACKAGE_ROOT)).toBe(true)
+		expect(existsSync(TLA_DIRECTORY)).toBe(true)
+		expect(Object.isFrozen(TLA_CASES)).toBe(true)
+		expect(TLA_CASES.length).toBe(6)
+		for (const entry of TLA_CASES) {
+			expect(Object.isFrozen(entry)).toBe(true)
+			expect(Object.isFrozen(entry.subjects)).toBe(true)
+			expect(Object.isFrozen(entry.invariants)).toBe(true)
+			expect(Object.isFrozen(entry.controls)).toBe(true)
+			expect(existsSync(new URL(`${entry.name}.tla.ts`, TLA_DIRECTORY))).toBe(true)
+			for (const control of entry.controls ?? []) expect(Object.isFrozen(control)).toBe(true)
+		}
 	})
 })

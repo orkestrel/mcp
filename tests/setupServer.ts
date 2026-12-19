@@ -13,6 +13,7 @@ import type {
 	MatrixSubject,
 	RecorderInterface,
 	StateScenario,
+	TLACase,
 } from '@orkestrel/test'
 import type { MCPLegacyVersion } from '@src/core'
 import type { MCPStream } from '@src/core'
@@ -6093,3 +6094,136 @@ export function createServerRoutingCases(): readonly MatrixCase[] {
 		}
 	})
 }
+
+/** Holds the root directory of `@orkestrel/mcp` resolved from `tests/setupServer.ts`. */
+export const PACKAGE_ROOT = new URL('../', import.meta.url)
+
+/** Holds the directory containing the tracked TLA-ts concurrency specifications. */
+export const TLA_DIRECTORY = new URL('./fixtures/tla/', import.meta.url)
+
+/** Declares the bounded TLA-ts concurrency models verified by `tests/tree.test.ts`. */
+export const TLA_CASES: readonly TLACase[] = Object.freeze([
+	Object.freeze({
+		name: 'mcpClientConnection',
+		subjects: Object.freeze(['src/core/MCPClient.ts', 'src/core/MCPConnection.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['noStartWhileClosing', 'noLeakedTransport']),
+		states: 512,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noStartWhileClosing',
+				from: '\tif (state.firstClosing) return\n\tstate.firstClosed = true',
+				to: '\tstate.firstClosed = true',
+			}),
+			Object.freeze({
+				target: 'noLeakedTransport',
+				from: "\tif (state.firstSuperseded) {\n\t\tstate.firstPhase = 'done'\n\t\treturn\n\t}\n\tstate.firstPhase = 'opened'",
+				to: "\tstate.firstPhase = 'opened'",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'mcpHttpClientTransport',
+		subjects: Object.freeze(['src/core/transports/HTTPClientTransport.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['noCrossGenVersionPollution', 'noCrossGenSessionOverwrite']),
+		states: 256,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noCrossGenVersionPollution',
+				from: "\tif (state.requestPhase !== 'decoding') return\n\tif (state.requestLifetime !== state.lifetime) {\n\t\tstate.requestPhase = 'done'\n\t\treturn\n\t}",
+				to: "\tif (state.requestPhase !== 'decoding') return",
+			}),
+			Object.freeze({
+				target: 'noCrossGenSessionOverwrite',
+				from: "\tif (state.requestPhase !== 'fetching') return\n\tif (state.requestLifetime !== state.lifetime) {\n\t\tstate.requestPhase = 'done'\n\t\treturn\n\t}",
+				to: "\tif (state.requestPhase !== 'fetching') return",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'mcpLegacyClientTransport',
+		subjects: Object.freeze(['src/core/MCPLegacyClientTransport.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'noCrossGenTransportKill',
+			'noDiscoverableFailedSession',
+			'closedSessionExpired',
+		]),
+		states: 512,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noCrossGenTransportKill',
+				from: "\tif (state.firstPhase !== 'waiting' && state.firstPhase !== 'accepted') return\n\tif (state.session !== 'gen1') return",
+				to: "\tif (state.firstPhase !== 'waiting' && state.firstPhase !== 'accepted') return",
+			}),
+			Object.freeze({
+				target: 'noDiscoverableFailedSession',
+				from: "\tif (state.session === 'gen1') {\n\t\tstate.session = 'none'\n\t\tstate.transportOwner = 'none'\n\t}",
+				to: "\tif (state.session === 'gen1') {\n\t\tstate.transportOwner = 'none'\n\t}",
+			}),
+			Object.freeze({
+				target: 'closedSessionExpired',
+				from: "export function close(): void {\n\tif (state.session === 'gen1') {\n\t\tstate.session = 'none'\n\t\tstate.transportOwner = 'none'\n\t\tif (state.firstPhase === 'starting' || state.firstPhase === 'waiting') {\n\t\t\tstate.firstPhase = 'expired'\n\t\t}",
+				to: "export function close(): void {\n\tif (state.session === 'gen1') {\n\t\tstate.session = 'none'\n\t\tstate.transportOwner = 'none'",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'mcpModelContext',
+		subjects: Object.freeze(['src/browser/ModelContext.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['noUnfollowedRegistration', 'noLiveAfterDestroy']),
+		states: 256,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noUnfollowedRegistration',
+				from: "\tif (state.destroyed) return\n\tif (state.followed !== 'first') return",
+				to: '\tif (state.destroyed) return',
+			}),
+			Object.freeze({
+				target: 'noLiveAfterDestroy',
+				from: "\tstate.followed = 'none'\n\tstate.liveRegistrations = 0",
+				to: "\tstate.followed = 'none'",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'mcpNodeWebSocketTransport',
+		subjects: Object.freeze(['src/server/transports/NodeWebSocketClientTransport.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['abortedAttemptNeverRejects', 'noDisarmedActiveAttempt']),
+		states: 1024,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'abortedAttemptNeverRejects',
+				from: "\tif (state.firstAborted || state.closed) {\n\t\tstate.firstPhase = 'resolved'\n\t\treturn\n\t}",
+				to: "\tif (state.closed) {\n\t\tstate.firstPhase = 'resolved'\n\t\treturn\n\t}",
+			}),
+			Object.freeze({
+				target: 'noDisarmedActiveAttempt',
+				from: "\tstate.firstPhase = 'pending'\n\tstate.firstTracked = true",
+				to: "\tstate.firstPhase = 'pending'",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'mcpServerBinding',
+		subjects: Object.freeze(['src/core/MCPServerBinding.ts', 'src/core/helpers.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['noFrameAfterStop', 'abortReachesAllMatching']),
+		states: 2048,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noFrameAfterStop',
+				from: "\tif (state.firstPhase !== 'sending') return\n\tif (state.bindingEpoch !== 0) return",
+				to: "\tif (state.firstPhase !== 'sending') return",
+			}),
+			Object.freeze({
+				target: 'abortReachesAllMatching',
+				from: "\tif (state.firstInLive) state.firstPhase = 'aborted'\n\tif (state.secondInLive) state.secondPhase = 'aborted'",
+				to: "\tif (state.secondInLive) state.secondPhase = 'aborted'",
+			}),
+		]),
+	}),
+])
