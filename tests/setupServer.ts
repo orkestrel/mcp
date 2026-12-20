@@ -118,7 +118,9 @@ import {
 import { extractSourceLines, extractFenceImports, findMissing } from '@orkestrel/guide'
 import {
 	buildMatrixSubjects,
+	buildMatrixTransitions,
 	resolveMatrix,
+	resolveRoot,
 	waitForCondition,
 	waitForDelay,
 	waitForEvent,
@@ -5755,52 +5757,48 @@ export function createSessionLifecycleScenarios(
 ): ReadonlyArray<
 	StateScenario<SessionLifecycleState, SessionLifecycleEvent, SessionLifecycleProbe>
 > {
-	return SESSION_LIFECYCLE_STATES.flatMap((from) =>
-		SESSION_LIFECYCLE_EVENTS.map((event) => {
-			const resolved = resolveMatrix(matrix, { from, event }, 'ruled')
-			const to = resolved['to']
-			if (to !== 'absent' && to !== 'active' && to !== 'expired' && to !== 'deleted') {
-				throw new Error(`Invalid session-lifecycle target '${String(to)}'`)
-			}
-			const expectedStatus = resolved['status']
-			const expectedStored = resolved['stored']
-			const expectedStamped = resolved['stamped']
-			return {
-				transition: {
-					name: `session-lifecycle:${from}+${event}->${to}`,
-					from,
-					event,
-					to,
-				},
-				arrange: (probe) => probe.prepare(from, event),
-				act: (probe, action) => probe.act(action),
-				assert: async (probe, target) => {
-					try {
-						if (probe.phase !== target) {
-							throw new Error(`Expected phase '${target}', observed '${probe.phase}'`)
-						}
-						if (probe.lastStatus !== expectedStatus) {
-							throw new Error(
-								`Expected status ${String(expectedStatus)}, observed ${String(probe.lastStatus)}`,
-							)
-						}
-						if (probe.lastStored !== expectedStored) {
-							throw new Error(
-								`Expected stored=${String(expectedStored)}, observed ${String(probe.lastStored)}`,
-							)
-						}
-						if (probe.lastStamped !== expectedStamped) {
-							throw new Error(
-								`Expected stamped=${String(expectedStamped)}, observed ${String(probe.lastStamped)}`,
-							)
-						}
-					} finally {
-						await probe.close()
-					}
-				},
-			}
-		}),
+	const transitions = buildMatrixTransitions(
+		matrix,
+		SESSION_LIFECYCLE_STATES,
+		SESSION_LIFECYCLE_EVENTS,
+		'ruled',
 	)
+	return transitions.map((transition) => {
+		const { from, event } = transition
+		const resolved = resolveMatrix(matrix, { from, event }, 'ruled')
+		const expectedStatus = resolved['status']
+		const expectedStored = resolved['stored']
+		const expectedStamped = resolved['stamped']
+		return {
+			transition,
+			arrange: (probe) => probe.prepare(from, event),
+			act: (probe, action) => probe.act(action),
+			assert: async (probe, target) => {
+				try {
+					if (probe.phase !== target) {
+						throw new Error(`Expected phase '${target}', observed '${probe.phase}'`)
+					}
+					if (probe.lastStatus !== expectedStatus) {
+						throw new Error(
+							`Expected status ${String(expectedStatus)}, observed ${String(probe.lastStatus)}`,
+						)
+					}
+					if (probe.lastStored !== expectedStored) {
+						throw new Error(
+							`Expected stored=${String(expectedStored)}, observed ${String(probe.lastStored)}`,
+						)
+					}
+					if (probe.lastStamped !== expectedStamped) {
+						throw new Error(
+							`Expected stamped=${String(expectedStamped)}, observed ${String(probe.lastStamped)}`,
+						)
+					}
+				} finally {
+					await probe.close()
+				}
+			},
+		}
+	})
 }
 
 export type ServerRoutingOrigin = 'allowed' | 'blocked'
@@ -6096,7 +6094,7 @@ export function createServerRoutingCases(): readonly MatrixCase[] {
 }
 
 /** Holds the root directory of `@orkestrel/mcp` resolved from `tests/setupServer.ts`. */
-export const PACKAGE_ROOT = new URL('../', import.meta.url)
+export const PACKAGE_ROOT = resolveRoot(import.meta)
 
 /** Holds the directory containing the tracked TLA-ts concurrency specifications. */
 export const TLA_DIRECTORY = new URL('./fixtures/tla/', import.meta.url)
