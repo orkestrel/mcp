@@ -144,16 +144,22 @@ face carries it.
 The immutable alphabets, lookup tables, and encoding threshold from
 [`constants.ts`](../src/core/constants.ts).
 
-| Name                  | Kind  | Signature                                                            | Summary                                                                                                                                                                              |
-| --------------------- | ----- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `BASE64_ALPHABET`     | const | `"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"` | Holds the RFC 4648 §4 alphabet, index-ordered.                                                                                                                                       |
-| `BASE64_URL_ALPHABET` | const | `"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"` | Holds the RFC 4648 §5 url alphabet, index-ordered, with `-` and `_` at 62 and 63.                                                                                                    |
-| `BASE64_VALUES`       | const | `string`                                                             | Maps each code unit below 256 to its value in the RFC 4648 §4 alphabet as the character code at that index: 0 to 63 for an alphabet character, and 64 for every other code unit.     |
-| `BASE64_URL_VALUES`   | const | `string`                                                             | Maps each code unit below 256 to its value in the RFC 4648 §5 url alphabet as the character code at that index: 0 to 63 for an alphabet character, and 64 for every other code unit. |
-| `HEX_ALPHABET`        | const | `"0123456789abcdef"`                                                 | Holds the RFC 4648 §8 alphabet, lowercase and index-ordered.                                                                                                                         |
-| `WINDOWS_1252_HIGH`   | const | `Readonly<Record<string, number>>`                                   | Maps a Windows-1252 high-band byte to its code point, transcribed from the WHATWG Encoding index for the code page.                                                                  |
-| `WINDOWS_1252_BYTES`  | const | `Readonly<Record<string, number>>`                                   | Maps a Windows-1252 code point outside U+0000-U+007F and U+00A0-U+00FF to its byte, the written-out inverse of `WINDOWS_1252_HIGH`.                                                  |
-| `UTF8_ENCODE_LIMIT`   | const | `43`                                                                 | Holds the longest text, in code units, that `encodeUTF8` encodes by its own walk rather than through the `HostCodec` class.                                                          |
+| Name                       | Kind  | Signature                                                            | Summary                                                                                                                                                                              |
+| -------------------------- | ----- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `BASE64_ALPHABET`          | const | `"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"` | Holds the RFC 4648 §4 alphabet, index-ordered.                                                                                                                                       |
+| `BASE64_URL_ALPHABET`      | const | `"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"` | Holds the RFC 4648 §5 url alphabet, index-ordered, with `-` and `_` at 62 and 63.                                                                                                    |
+| `BASE64_VALUES`            | const | `string`                                                             | Maps each code unit below 256 to its value in the RFC 4648 §4 alphabet as the character code at that index: 0 to 63 for an alphabet character, and 64 for every other code unit.     |
+| `BASE64_URL_VALUES`        | const | `string`                                                             | Maps each code unit below 256 to its value in the RFC 4648 §5 url alphabet as the character code at that index: 0 to 63 for an alphabet character, and 64 for every other code unit. |
+| `HEX_ALPHABET`             | const | `"0123456789abcdef"`                                                 | Holds the RFC 4648 §8 alphabet, lowercase and index-ordered.                                                                                                                         |
+| `WINDOWS_1252_HIGH`        | const | `Readonly<Record<string, number>>`                                   | Maps a Windows-1252 high-band byte to its code point, transcribed from the WHATWG Encoding index for the code page.                                                                  |
+| `WINDOWS_1252_BYTES`       | const | `Readonly<Record<string, number>>`                                   | Maps a Windows-1252 code point outside U+0000-U+007F and U+00A0-U+00FF to its byte, the written-out inverse of `WINDOWS_1252_HIGH`.                                                  |
+| `UTF8_ENCODE_LIMIT`        | const | `43`                                                                 | Holds the longest text, in code units, that `encodeUTF8` encodes by its own walk rather than through the `HostCodec` class.                                                          |
+| `CONTENT_CHUNK_MIN_SIZE`   | const | `2048`                                                               | Sets the default minimum chunk byte length before Gear cut evaluation begins.                                                                                                        |
+| `CONTENT_CHUNK_AVG_SIZE`   | const | `8192`                                                               | Sets the default target average chunk byte length separating strict and loose Gear masks.                                                                                            |
+| `CONTENT_CHUNK_MAX_SIZE`   | const | `32768`                                                              | Sets the default maximum chunk byte length that forces a deterministic cut.                                                                                                          |
+| `CONTENT_CHUNK_FNV_OFFSET` | const | `2166136261`                                                         | Holds the standard unsigned 32-bit FNV-1a offset basis used for chunk content digests.                                                                                               |
+| `CONTENT_CHUNK_FNV_PRIME`  | const | `16777619`                                                           | Holds the standard unsigned 32-bit FNV-1a prime multiplier used for chunk content digests.                                                                                           |
+| `CONTENT_CHUNK_GEAR_TABLE` | const | `Readonly<Uint32Array>`                                              | Holds the deterministic 256-entry unsigned 32-bit Gear hash lookup table indexed by byte value.                                                                                      |
 
 ### Host
 
@@ -166,6 +172,25 @@ documented under [`## Methods`](#methods).
 | `HostCodecInterface` | interface | `{ decode(), encode() }`       | Encapsulates the host UTF-8 and UTF-16LE coding primitives behind non-throwing, prototype-safe calls that keep streaming decoder state unreachable from callers.              |
 | `HostCodec`          | class     | `new () => HostCodecInterface` | Wraps the host UTF-8 and UTF-16LE decoder and encoder instances in private static slots so callers cannot reach their streaming state or tamper with their prototype methods. |
 
+### FastCDC Chunker
+
+From [`types.ts`](../src/core/types.ts), [`ContentChunker.ts`](../src/core/ContentChunker.ts),
+[`factories.ts`](../src/core/factories.ts), [`validators.ts`](../src/core/validators.ts), and
+[`helpers.ts`](../src/core/helpers.ts).
+
+| Name                      | Kind      | Signature                                                                                                                | Summary                                                                                                                               |
+| ------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `ContentChunk`            | interface | `{ offset, length, hash }`                                                                                               | Describes one content-defined slice produced by a Gear hash cut boundary.                                                             |
+| `ContentChunkerOptions`   | interface | `{ minSize?, avgSize?, maxSize? }`                                                                                       | Configures byte-size bounds for FastCDC Gear content-defined chunk splits.                                                            |
+| `ContentChunkerInterface` | interface | `{ minSize, avgSize, maxSize, push(), flush() }`                                                                         | Splits byte streams into deterministic content-defined chunks across incremental writes.                                              |
+| `ContentChunker`          | class     | `new (options?: ContentChunkerOptions) => ContentChunkerInterface`                                                       | Splits byte streams incrementally using a normalized dual-mask FastCDC Gear hash and unsigned 32-bit FNV-1a content digests.          |
+| `createContentChunker`    | function  | `(options?: ContentChunkerOptions) => ContentChunkerInterface`                                                           | Creates a FastCDC Gear `ContentChunkerInterface` with validated byte bounds.                                                          |
+| `isContentChunkerOptions` | function  | `(value: unknown) => value is ContentChunkerOptions`                                                                     | Checks whether a value conforms to `ContentChunkerOptions` with positive safe-integer bounds ordered `minSize <= avgSize <= maxSize`. |
+| `computeGearMask`         | function  | `(bits: number) => number`                                                                                               | Computes a high-bit unsigned 32-bit Gear hash mask with `bits` leading one bits.                                                      |
+| `refuseChunkOption`       | function  | `(fault: OptionFault) => never`                                                                                          | Raises a `RangeError` describing an invalid FastCDC option fault.                                                                     |
+| `resolveChunkBounds`      | function  | `(options?: ContentChunkerOptions) => { readonly minSize: number; readonly avgSize: number; readonly maxSize: number; }` | Resolves and validates FastCDC chunk byte bounds ordered `1 <= minSize <= avgSize <= maxSize`.                                        |
+| `chunkBytes`              | function  | `(bytes: Uint8Array, options?: ContentChunkerOptions) => readonly ContentChunk[]`                                        | Splits a byte buffer into deterministic FastCDC content-defined chunks in one call.                                                   |
+
 ## Methods
 
 The public methods of each behavioral interface — one table per type, keyed by its backticked name.
@@ -176,6 +201,13 @@ The public methods of each behavioral interface — one table per type, keyed by
 | -------- | -------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `decode` | `string \| undefined`                  | Decodes strict UTF-8 or UTF-16LE bytes without mutating shared streaming state or throwing. |
 | `encode` | `Uint8Array<ArrayBuffer> \| undefined` | Encodes well-formed text as UTF-8 bytes through the host encoder without throwing.          |
+
+#### `ContentChunkerInterface`
+
+| Method  | Returns                   | Summary                                                                                 |
+| ------- | ------------------------- | --------------------------------------------------------------------------------------- |
+| `push`  | `readonly ContentChunk[]` | Feeds bytes into the chunker and returns every chunk completed by this call.            |
+| `flush` | `readonly ContentChunk[]` | Emits the final buffered tail chunk when non-empty and resets internal state for reuse. |
 
 ## The laws
 
@@ -509,7 +541,49 @@ codec.encode('hi') // Uint8Array [104, 105]
 codec.encode('\ud800') // undefined
 ```
 
+### Split bytes with the FastCDC Gear chunker
+
+This fence splits bytes incrementally and in one call while exercising the chunker option guard,
+mask helper, bound resolver, and refusal helper.
+
+```ts
+import {
+	chunkBytes,
+	computeGearMask,
+	ContentChunker,
+	createContentChunker,
+	isContentChunkerOptions,
+	refuseChunkOption,
+	resolveChunkBounds,
+} from '@orkestrel/codec'
+
+const options = { minSize: 4, avgSize: 8, maxSize: 16 }
+isContentChunkerOptions(options) // true
+resolveChunkBounds(options) // { minSize: 4, avgSize: 8, maxSize: 16 }
+computeGearMask(4) // 0xf0000000
+
+const direct = chunkBytes(new Uint8Array(20), options)
+const stream = createContentChunker(options)
+const combined = [
+	...stream.push(new Uint8Array(10)),
+	...stream.push(new Uint8Array(10)),
+	...stream.flush(),
+]
+const same = combined.length === direct.length && new ContentChunker(options).flush().length === 0
+same // true
+try {
+	refuseChunkOption({ reason: 'record', path: [], received: 42 })
+} catch {
+	// RangeError
+}
+```
+
 ## Tests
+
+- [`tests/src/core/ContentChunker.test.ts`](../tests/src/core/ContentChunker.test.ts) — FastCDC Gear
+  downstream chunk survival on a 32-byte prefix insert against a fixed-size control, streaming
+  `push` + `flush` parity against one-shot `chunkBytes`, empty/sub-`minSize`/over-`maxSize` edge
+  cases, hostile option validation, deterministic Gear table checks, and 1 MB throughput timing.
 
 - [`tests/src/core/HostCodec.test.ts`](../tests/src/core/HostCodec.test.ts) — shared `TextDecoder`
   streaming-state controls beside the `HostCodec` and barrel containment proofs: omission of mutable
