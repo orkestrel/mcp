@@ -596,9 +596,15 @@ describe('the pinned runner', () => {
 
 	it('throws with everything the runner wrote when it printed no summary', async () => {
 		// A rejected `--url` makes the real runner exit before any summary block.
-		await expect(executeConformance('not-a-url')).rejects.toThrow(CONFORMANCE_PACKAGE)
-		await expect(executeConformance('not-a-url')).rejects.toThrow('Invalid server URL')
-	})
+		const failure: unknown = await executeConformance('not-a-url').then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+		expect(failure).toBeInstanceOf(Error)
+		const message = failure instanceof Error ? failure.message : ''
+		expect(message).toContain(CONFORMANCE_PACKAGE)
+		expect(message).toContain('Invalid server URL')
+	}, 30_000)
 })
 
 describe('parseConformance', () => {
